@@ -15,6 +15,7 @@ final class TestWindow: Window, CustomStringConvertible {
     /// Like a real app, the window refuses to be made smaller than this
     var appMinimumSizeForTest: CGSize?
     var setAxFrameCallCountForTest = 0
+    var isHiddenInCornerForTest = false
 
     @MainActor
     private init(_ id: OpaqueWindowId, _ parent: NonLeafTreeNodeObject, _ adaptiveWeight: CGFloat, _ rect: Rect?, _ app: TestApp) {
@@ -80,6 +81,8 @@ final class TestWindow: Window, CustomStringConvertible {
     override func setNativeFullscreen(_ value: Bool) {
         isMacosFullscreenForTest = value
     }
+
+    override var isHiddenInCorner: Bool { isHiddenInCornerForTest }
 }
 
 extension OpaqueWindowId: ExpressibleByIntegerLiteral {
