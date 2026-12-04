@@ -536,7 +536,12 @@ labels every outside pull request `not-actionable`, issue and discussion
 templates that point at upstream, and a `FUNDING.yml` for upstream's sponsors.
 Alpha accepts discussions, issues and pull requests, so if a merge brings those
 back, delete them again and keep Alpha's own `pull_request_template.md`. The
-`build.yml` and `release.yml` workflows stay.
+`build.yml` and `release.yml` workflows stay. Alpha's `build.yml` differs from upstream's on purpose and
+should keep these after a merge: it skips commits that only touch Markdown or
+`docs/assets`, cancels a build that a newer push supersedes, and runs on a
+schedule weekly instead of nightly. `rerun-unstarted.yml` is Alpha's own: it
+re-runs, at most twice, the jobs GitHub cancelled because no macOS runner
+picked them up.
 
 Other things to check after a merge:
 

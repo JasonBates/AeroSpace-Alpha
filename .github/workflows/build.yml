@@ -5,11 +5,26 @@ on:
     branches:
       - 'main'
       - 'rr/**' # "rr" stands for "remote run"
+    # Markdown and images change nothing that is built or tested. docs/*.adoc is not ignored: generate.sh reads it
+    paths-ignore:
+      - '**.md'
+      - 'docs/assets/**'
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/assets/**'
   schedule:
-    - cron: '0 0 * * *' # every day at 00:00
+    # Weekly, to catch changes in the runner images. macOS arm64 runners are scarce, and a nightly run of an
+    # unchanged commit mostly produced jobs that were cancelled for want of a runner
+    - cron: '17 3 * * 1' # Mondays at 03:17 UTC
   workflow_dispatch: # Allows running this workflow manually from the Actions tab or via 'gh workflow run'
+
+# A newer push to the same branch supersedes the build of the older one, so pushes in quick succession do not queue
+# for the same scarce runners
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   AEROSPACE_VERBOSE_BUILD: 1
