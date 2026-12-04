@@ -35,7 +35,7 @@ AeroSpace as well.
   keys this page introduces and keep their bindings. Ask before changing a
   shortcut they already use.
 - **Do not invent config keys or commands.** Alpha's additions are listed in
-  the [README](../README.md); everything else is documented in the
+  [features.md](features.md); everything else is documented in the
   [upstream guide](https://nikitabobko.github.io/AeroSpace/guide) and
   [command reference](https://nikitabobko.github.io/AeroSpace/commands).
 - **Homebrew is assumed** for Karabiner-Elements and SwipeAeroSpace. If

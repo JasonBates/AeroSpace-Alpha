@@ -1,0 +1,117 @@
+# What AeroSpace Alpha adds
+
+The full description of each feature summarised in the [README](../README.md).
+Fixes taken from upstream are listed in [upstream-fixes.md](upstream-fixes.md).
+
+## Adaptive widescreen layouts
+
+A large monitor should feel comfortable with one window and useful with six.
+Alpha adjusts the space used by your layout as you add windows or move them
+between rows and columns.
+
+<p align="center">
+  <img src="assets/adaptive-widescreen-demo.gif" width="960" alt="Animated schematic: one centred window becomes two side by side, then three across; one moves below the other two, the windows form vertical stacks, and six windows fill three columns and two rows.">
+</p>
+
+*Illustrated layouts, not a screen recording. [Watch the video](assets/adaptive-widescreen-demo.mp4) · [View a still](assets/adaptive-widescreen-demo-preview.png).*
+
+- **One window:** a narrow, centred working area.
+- **Two columns, or a vertical stack:** a wider area with side margins.
+- **Three or more columns:** use the full width.
+- **One row:** keep space above and below. **Multiple rows:** use the full height.
+
+These choices work independently: two windows above a third keep the side
+margins while using the full height. Resize the splits as usual; uneven
+proportions survive layout changes. Tiled windows have a configurable 200-point
+minimum height on every display, so a vertical resize cannot collapse a stacked
+window into a strip. Focus Mode and fullscreen remain available.
+
+Enable this on the displays you choose and adjust the percentages to suit you.
+The animation uses 33% and 66% widths, with 90% height for a single row. Normal
+window gaps remain. See the [large-monitor setup](quick-start.md#add-margins-on-a-large-display)
+for the four config lines, or the [build notes](personal-build.md#adaptive-widescreen-layouts)
+for how layouts are counted and resized.
+
+On other displays, the starter config centres a lone window at 66% width, or
+50% on displays at least 2000 macOS display points wide. Multiple windows use
+the normal tiling area. Both modes support resizing from the keyboard.
+
+## Multi-monitor focus and movement that work
+
+With "Displays have separate Spaces" on and an app open on two monitors, stock AeroSpace can focus the wrong window: you ask for the Ghostty window on the right monitor, macOS raises it, and your keystrokes go to the one on the left ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101), open since 2024). Alpha uses the SkyLight call from [PR #2179](https://github.com/nikitabobko/AeroSpace/pull/2179) to focus the requested native window across monitors. Around it:
+
+- Hidden windows on a middle monitor no longer flicker back into view, see [below](#hidden-windows-stay-hidden).
+- Reconfiguring displays, plugging in or waking, no longer crashes AeroSpace ([#2232](https://github.com/nikitabobko/AeroSpace/pull/2232)).
+- A monitor that macOS has already dropped, as when the lid closes with external displays attached or every display is briefly off, no longer crashes AeroSpace in an endless retry; it borrows the nearest monitor until the next refresh. Fix from [AeroSpace-edge](https://github.com/vitorebatista/AeroSpace-edge) ([PR #64](https://github.com/vitorebatista/AeroSpace-edge/pull/64)).
+- When a monitor drops out and comes back, after sleep, a cable glitch or the lid reopening, its workspaces go back to it and it shows the workspace it showed before. Upstream now leaves them on the main monitor and gives the returning one an empty workspace.
+- Tiles follow a Dock or resolution change on a monitor that kept its position; upstream re-reads monitor geometry only when a monitor is added or removed.
+- Closing or opening the lid, plugging a monitor in or out, or waking the Mac re-tiles straight away, and once more when macOS has settled. Upstream notices the new screens only at the next unrelated event, often a click, so the tiles can keep in-between sizes until then.
+- A cancelled focus request cannot steal focus from a newer one ([#2299](https://github.com/nikitabobko/AeroSpace/pull/2299)).
+- Focus no longer flicks back to the app you just left when that app is slow to answer AeroSpace's check of which window has focus. The race is in upstream as well.
+- Closing a window keeps you on its workspace, on its previous window or, if it was the last, on the empty workspace, where keystrokes go nowhere instead of into a hidden window. macOS hands focus to some other window, often the same app's window on another workspace, and upstream follows it there: closing a browser window you had just opened takes you to the browser window you keep open elsewhere.
+- Switching workspaces on one monitor no longer silently changes the workspace on another when an app has windows on both ([#2280](https://github.com/nikitabobko/AeroSpace/pull/2280)).
+- `move --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors` carries a window from the outer edge of the monitor row round to the opposite monitor ([#2319](https://github.com/nikitabobko/AeroSpace/pull/2319)).
+- `move --boundaries all-monitors-outer-frame --tile-before-monitor` gives a multi-window workspace one move to tile along the requested axis before the next move crosses to a neighboring monitor.
+
+Tested daily on three side-by-side monitors and a laptop.
+
+## Focus Mode
+
+Press **Option+Return** in the starter config to centre the focused window and
+dim the others. Press it again, click outside, or switch workspace to return to
+the tiled layout. Width and height can be resized while focused.
+
+<p align="center">
+  <img src="assets/focus-mode-demo.gif" width="720" alt="Animation: each window in a tiled layout is centred and highlighted in turn, then restored to its original position.">
+</p>
+
+The starter shortcut keeps the window on its current display:
+
+```toml
+alt-enter = 'focus-mode --stay-on-monitor'
+```
+
+Use `focus-mode` without that option to bring the window to the middle display
+on a three-monitor desk, or the main display with two monitors. Existing users
+can bind either command to their preferred shortcut.
+
+## Floating windows that behave
+
+- **`center`** centres a floating window on its monitor, shrinking it first if it is larger than the screen.
+- **`resize` works on floating windows.** The window resizes around its centre and stays inside its monitor. `width` and `height` change one side; `smart` changes the longer side and `smart-opposite` the shorter, keeping the aspect ratio.
+- **`move` nudges a floating window** in the given direction, by `--floating-pixels <n>` or a tenth of the monitor when the flag is omitted ([#2248](https://github.com/nikitabobko/AeroSpace/pull/2248)).
+- **Dragging a floating window to another monitor lands it where you drop it.** Stock AeroSpace often pulls the window back to the monitor it came from ([issue #347](https://github.com/nikitabobko/AeroSpace/issues/347)), and with three monitors a drag from the first to the third reliably ends on the second. A layout pass was moving the window while the drag handler was still catching up; the window is now left alone until the mouse button is released, then bound to the monitor under it. Fix offered upstream on that issue.
+
+Together with `on-window-detected` a rule can open a window floating, sized and centred:
+
+```toml
+[[on-window-detected]]
+    if.app-id = 'com.apple.QuickTimePlayerX'
+    run = ['layout floating', 'resize smart 1600', 'center']
+```
+
+## Events for workspace bars
+
+`aerospace subscribe` gains `window-closed` and `window-moved`, so a bar can follow windows without polling `list-windows`. `window-moved` also reports moves made by `on-window-detected` callbacks, and minimising or restoring a window.
+
+## Hidden windows stay hidden
+
+AeroSpace parks the windows of invisible workspaces in a bottom corner of their monitor. When a monitor sits between two others, both of its bottom corners touch a neighbour, macOS pulls the parked window back onto that neighbour, and it flickers at the edge of the screen. Such a monitor now parks hidden windows in the nearest clean outer corner of another monitor.
+
+Parked windows also stop costing GPU time. A parked window keeps a one-point sliver on screen, so macOS reports it as visible and browsers, Electron apps and games keep rendering it at full rate; one Firefox page on a hidden workspace was measured at a third of a core ([discussion #2323](https://github.com/nikitabobko/AeroSpace/discussions/2323)). Alpha covers each parking corner with a one-point opaque strip, so parked windows count as occluded and the apps throttle themselves. `hidden-windows-occlusion-cover = false` turns it off.
+
+## A native focused-window border
+
+AeroSpace can draw the focused-window highlight itself: a coloured, rounded, click-through border that follows every focus change, move, resize and workspace switch. It started as upstream [PR #2107](https://github.com/nikitabobko/AeroSpace/pull/2107) and was reworked here for speed: the frame comes from the WindowServer rather than an Accessibility round trip, focus changes redraw at once, and while a mouse button is held the border follows the window at 60 Hz, so a dragged or resized window keeps its border. It replaces JankyBorders and needs no extra process. Off by default.
+
+```toml
+focused-window-border = true
+focused-window-border-color = '0xff12B981'  # 0xAARRGGBB, as in JankyBorders
+focused-window-border-width = 4
+focused-window-border-radius = 10
+focused-window-border-inset = 0             # pull the stroke into the window to hide corner-radius mismatches
+```
+
+## Aspect ratio for a lone window
+
+The single-window and accordion aspect-ratio work from upstream [PR #2093](https://github.com/nikitabobko/AeroSpace/pull/2093), adapted to the current code. Alpha's width rules build on it.
