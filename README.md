@@ -5,10 +5,9 @@
 <h1 align="center">AeroSpace α</h1>
 
 <p align="center">
-  An extended alpha build of <a href="https://github.com/nikitabobko/AeroSpace">AeroSpace</a>, the i3-like tiling window manager for macOS,<br>
-  with pending upstream fixes, adaptive widescreen layouts and Focus Mode,<br>
+  An extended build of <a href="https://github.com/nikitabobko/AeroSpace">AeroSpace</a>, the i3-like tiling window manager for macOS,<br>
+  with pending upstream fixes, adaptive widescreen layouts, Focus Mode,<br>
   and multi-monitor support that works, using the occasional private API<br>
-  that would never make it into the main build.
 </p>
 
 <p align="center">
