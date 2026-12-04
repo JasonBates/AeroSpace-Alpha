@@ -153,11 +153,11 @@ Alpha carries more than twenty fixes from upstream pull requests and from upstre
 - **Performance:** no resize loop with apps that refuse a frame, no refresh loop from a hidden window, and no graphics-memory spike from the menu bar label.
 - **Commands:** `move` wraps around monitors and moves floating windows, `join-with` handles containers, and `balance-sizes` resets the closed-windows cache.
 
-The [full list](docs/upstream-fixes.md) links every pull request and says where a fix was adapted. Six of these fixes were added after v1.1 and are on `main` until the next release; the list marks them.
+The [full list](docs/upstream-fixes.md) links every pull request and says where a fix was adapted.
 
 ## Releases
 
-The current release is v1.1, which added `resize --independent`. Release notes: [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). `main` is currently ahead of v1.1 by the fixes marked in the [full list](docs/upstream-fixes.md); the [build notes](docs/personal-build.md) say how to build it.
+The current release is v1.2, which added six upstream fixes. Release notes: [1.2](docs/releases/1.2.md), [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). The [build notes](docs/personal-build.md) say how to build `main` yourself.
 
 ## Things to know
 
