@@ -50,7 +50,7 @@ Your existing `~/.aerospace.toml` keeps working. With no config, Alpha uses its 
 
 To go back to stock AeroSpace, remove the Alpha-only keys from your config first, because stock rejects them.
 
-**Provided as is, without warranty of any kind, express or implied. Use at your own risk.** This is a personal build; support is best effort, and the [MIT licence](LICENSE.txt) has the full terms. [Discussions](https://github.com/JasonBates/AeroSpace-Alpha/discussions), [issues](https://github.com/JasonBates/AeroSpace-Alpha/issues) and pull requests are welcome.
+**Provided as is, without warranty of any kind, express or implied. Use at your own risk.** Support is best effort, and the [MIT licence](LICENSE.txt) has the full terms. [Discussions](https://github.com/JasonBates/AeroSpace-Alpha/discussions), [issues](https://github.com/JasonBates/AeroSpace-Alpha/issues) and pull requests are welcome.
 
 ## Recommended: Caps Lock as the modifier
 
@@ -162,7 +162,7 @@ The current release is v1.1, which added `resize --independent`. Release notes: 
 
 ## Things to know
 
-- **This is a personal build.** Releases appear when I rebuild for myself, not on a schedule. It is public so the code can be read and borrowed, and so the build can be downloaded. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
+- **Releases are not on a schedule.** A new one appears when there is something worth shipping. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
 - **It tracks upstream.** Upstream `main` is merged in; nothing upstream is rewritten. Current base: upstream `main` through [`c960a8ac`](https://github.com/nikitabobko/AeroSpace/commit/c960a8ac) (31 October 2026), after v0.21.3-Beta; the [build notes](docs/personal-build.md#after-merging-upstream) describe how it is merged. [#1944](https://github.com/nikitabobko/AeroSpace/pull/1944) is no longer carried: upstream's workspace restructure picks the replacement workspace correctly on its own.
 - **#2179 uses a private macOS API.** Upstream has chosen not to ship private APIs. Alpha calls two undocumented SkyLight functions to fix cross-monitor focus. If the symbols are missing, Alpha falls back to stock focus behaviour for the session. If a call fails, it falls back for that request only, and switches the private path off after three failures in a row; restarting AeroSpace retries it.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
