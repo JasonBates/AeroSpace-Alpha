@@ -208,6 +208,10 @@ Selected upstream pull requests included, adapted where noted. Credit belongs to
 | [#2319](https://github.com/nikitabobko/AeroSpace/pull/2319) | `move` can wrap around all monitors ([discussion #2301](https://github.com/nikitabobko/AeroSpace/discussions/2301)). |
 | [#2248](https://github.com/nikitabobko/AeroSpace/pull/2248) | `move` moves floating windows ([#1417](https://github.com/nikitabobko/AeroSpace/issues/1417)). |
 | [#2107](https://github.com/nikitabobko/AeroSpace/pull/2107) | Native focused-window border, off by default. Reworked here to read frames from the WindowServer and follow the mouse. |
+| [#2410](https://github.com/nikitabobko/AeroSpace/pull/2410) | A window on a hidden workspace whose app reports a move on every position write no longer keeps AeroSpace refreshing in a loop with a CPU core pinned ([discussion #2407](https://github.com/nikitabobko/AeroSpace/discussions/2407)). |
+| [#2411](https://github.com/nikitabobko/AeroSpace/pull/2411) | The menu bar label is redrawn only when its text or workspaces change, and through a bitmap context, which ends the graphics-memory spike on every refresh ([discussion #2412](https://github.com/nikitabobko/AeroSpace/discussions/2412)). |
+
+Fixes taken from upstream `main` ahead of the next full merge: the window-level fetch that left waiting callers suspended (`0d498deb`, `7a3f2e34`), `join-with` towards a container (`9bb23237`, [#1485](https://github.com/nikitabobko/AeroSpace/issues/1485)), Finder Quick Look as a popup (`056676ab`, [#2234](https://github.com/nikitabobko/AeroSpace/issues/2234)), and matching window fingerprints before a native tab swap (`3f561870`, [discussion #2414](https://github.com/nikitabobko/AeroSpace/discussions/2414)), ported by hand onto Alpha's heuristic.
 
 ## Download
 
