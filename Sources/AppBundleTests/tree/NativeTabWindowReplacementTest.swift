@@ -64,6 +64,16 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertNil(nativeTabRemapCandidate(previous: [:], current: [200: .alive], isMouseButtonDown: false))
     }
 
+    func testNativeTabReplacementNeedsMatchingFingerprints() {
+        let regular = AxNativeTabGroupFingerprint(axSubrole: "AXStandardWindow", hasCloseButton: true, hasFullscreenButton: true, hasMinimizeButton: true)
+        // Firefox non-native fullscreen: AXUnknown subrole, no window buttons
+        let overlay = AxNativeTabGroupFingerprint(axSubrole: "AXUnknown", hasCloseButton: false, hasFullscreenButton: false, hasMinimizeButton: false)
+        XCTAssertTrue(nativeTabFingerprintsMatch(regular, regular))
+        XCTAssertFalse(nativeTabFingerprintsMatch(regular, overlay))
+        XCTAssertFalse(nativeTabFingerprintsMatch(nil, regular))
+        XCTAssertFalse(nativeTabFingerprintsMatch(regular, nil))
+    }
+
     func testDefersNativeTabReplacementWhileDragging() {
         XCTAssertNil(nativeTabRemapCandidate(previous: [100: .alive], current: [100: .invisible, 200: .alive], isMouseButtonDown: true))
     }

@@ -411,7 +411,7 @@ final class MacApp: AbstractApp {
         }
         let previousStatuses = lifeStatusesOfLastRefresh
         let snapshot = try await thread
-            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool) in
+            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint]) in
                 var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                 let (axWindows, error) = axApp.threadGuarded.getOrError(requireCompleteEnumeration ? Ax.launchBaselineWindowsAttr : Ax.windowsAttr)
                 // The normal refresh tolerates unavailable AX attributes. A launch baseline must
@@ -458,7 +458,7 @@ final class MacApp: AbstractApp {
                         incomplete: unresponsive,
                     )
                 }
-                return (statuses, unresponsive)
+                return (statuses, unresponsive, tracked.mapValues(\.fingerprint))
             }
         var aliveOrInvisible = snapshot.0
         let incomplete = snapshot.1
@@ -468,7 +468,7 @@ final class MacApp: AbstractApp {
         // An incomplete snapshot cannot prove a transition. Keep the last complete observation
         // so a successful retry can still recognise a native tab change.
         if !incomplete {
-            nonidempotentNativeTabSwapHeuristic(&aliveOrInvisible)
+            nonidempotentNativeTabSwapHeuristic(&aliveOrInvisible, snapshot.2)
         }
         var result: [OpaqueWindowId: WindowLifeStatus] = [:]
         for (id, lifeStatus) in aliveOrInvisible {
@@ -507,12 +507,20 @@ final class MacApp: AbstractApp {
 
     private var bgTabsScheduledForPrune: Set<UInt32> = []
     private var lifeStatusesOfLastRefresh: [UInt32: WindowLifeStatus] = [:]
-    @MainActor private func nonidempotentNativeTabSwapHeuristic(_ statuses: inout [UInt32: WindowLifeStatus]) {
+    @MainActor private func nonidempotentNativeTabSwapHeuristic(
+        _ statuses: inout [UInt32: WindowLifeStatus],
+        _ fingerprints: [UInt32: AxNativeTabGroupFingerprint],
+    ) {
         let candidate = nativeTabRemapCandidate(previous: lifeStatusesOfLastRefresh, current: statuses, isMouseButtonDown: isLeftMouseButtonDown)
         // Keep transitions pending while dragging; a detached tab must get a separate identity.
         if isLeftMouseButtonDown { return }
         lifeStatusesOfLastRefresh = statuses
         guard let candidate else { return }
+        // Tabs of one group are the same kind of window. A window of another kind that shows up as the
+        // old one stops being listed (Firefox's non-native fullscreen window, an overlay swapped for an
+        // editor) is a separate window. Ported from upstream 3f561870, discussion 2414. The background
+        // window is still tracked here, so both fingerprints come from this refresh.
+        guard nativeTabFingerprintsMatch(fingerprints[candidate.background], fingerprints[candidate.frontmost]) else { return }
         let logicalId = getOrRegisterOpaqueWindowId(candidate.background)
         let oldWindow = MacWindow.allWindowsMap[logicalId]
         // A known destination is an independent managed window (Cmd-W can focus one on another
@@ -616,15 +624,31 @@ func performNativeFocus(
     activate()
 }
 
+/// What the windows of one native tab group have in common. Captured when the window is first registered.
+// periphery:ignore - Equatable
+struct AxNativeTabGroupFingerprint: Equatable, Sendable {
+    var axSubrole: String
+    var hasCloseButton: Bool
+    var hasFullscreenButton: Bool
+    var hasMinimizeButton: Bool
+}
+
+func nativeTabFingerprintsMatch(_ background: AxNativeTabGroupFingerprint?, _ frontmost: AxNativeTabGroupFingerprint?) -> Bool {
+    guard let background, let frontmost else { return false }
+    return background == frontmost
+}
+
 private final class AxWindow {
     let windowId: UInt32
     let ax: AXUIElement
+    let fingerprint: AxNativeTabGroupFingerprint
     // periphery:ignore
     private let axSubscriptions: [AxSubscription] // keep subscriptions in memory
 
-    private init(windowId: UInt32, _ ax: AXUIElement, _ axSubscriptions: [AxSubscription]) {
+    private init(windowId: UInt32, _ ax: AXUIElement, _ fingerprint: AxNativeTabGroupFingerprint, _ axSubscriptions: [AxSubscription]) {
         self.windowId = windowId
         self.ax = ax
+        self.fingerprint = fingerprint
         assert(!axSubscriptions.isEmpty)
         self.axSubscriptions = axSubscriptions
     }
@@ -636,7 +660,14 @@ private final class AxWindow {
             (resizedObs, [kAXResizedNotification]),
         ]
         let subscriptions = try unsafe AxSubscription.bulkSubscribe(pid, ax, job, handlers)
-        return !subscriptions.isEmpty ? AxWindow(windowId: windowId, ax, subscriptions) : nil
+        if subscriptions.isEmpty { return nil }
+        let fingerprint = AxNativeTabGroupFingerprint(
+            axSubrole: ax.get(Ax.subroleAttr) ?? "",
+            hasCloseButton: ax.get(Ax.closeButtonAttr) != nil,
+            hasFullscreenButton: ax.get(Ax.fullscreenButtonAttr) != nil,
+            hasMinimizeButton: ax.get(Ax.minimizeButtonAttr) != nil,
+        )
+        return AxWindow(windowId: windowId, ax, fingerprint, subscriptions)
     }
 }
 
