@@ -52,7 +52,7 @@ final class MacWindow: Window {
                 process: identity,
                 windowId: windowId,
                 windowType: windowType,
-                isAliveAndComplete: !macApp.nsApp.isTerminated && snapshot?.incomplete == false && snapshot?.windows[windowId] == .alive,
+                isAliveAndComplete: !macApp.isGone && snapshot?.incomplete == false && snapshot?.windows[windowId] == .alive,
                 nativeMappingIsStable: nativeIdBeforeReads != nil && nativeIdBeforeReads == macApp.nativeWindowId(of: windowId),
                 isHidden: macApp.nsApp.isHidden,
                 isMinimized: minimized,
