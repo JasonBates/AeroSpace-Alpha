@@ -123,6 +123,11 @@ final class MacApp: AbstractApp {
         return allAppsMap[pid]
     }
 
+    /// NSRunningApplication.isTerminated is not enough on its own: it stayed false for a Discord process that had
+    /// exited after the app replaced its own bundle with a launcher build while running, which left the app in
+    /// allAppsMap (and in list-apps) for good. The process id is the real one (see resolveRealPid), so ask the kernel too
+    var isGone: Bool { nsApp.isTerminated || isProcessGone(pid) }
+
     func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { windowIdMapping.forward[windowId] }
 
     func opaqueWindowId(of nativeWindowId: UInt32) -> OpaqueWindowId? { windowIdMapping.backward[nativeWindowId] }
@@ -362,7 +367,7 @@ final class MacApp: AbstractApp {
     ) async throws -> [MacApp: MacAppRefreshResult] {
         for app in MacApp.allAppsMap.values { // gc dead apps
             try checkCancellation()
-            if app.nsApp.isTerminated {
+            if app.isGone {
                 await app.destroy()
             }
         }
@@ -400,7 +405,7 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor private func refreshAndGetAliveWindowIds(frontmostAppBundleId: String?, requireCompleteEnumeration: Bool = false) async throws -> MacAppRefreshResult {
-        if nsApp.isTerminated {
+        if isGone {
             await destroy()
             if requireCompleteEnumeration { throw LaunchWindowBaselineError.unavailable }
             return .empty
@@ -829,6 +834,11 @@ private func resolveRealPid(_ nsApp: NSRunningApplication) -> pid_t? {
         }
     }
     return nil
+}
+
+/// True when no process has this id. A process owned by another user answers EPERM, which means it exists
+func isProcessGone(_ pid: pid_t) -> Bool {
+    pid > 0 && kill(pid, 0) == -1 && errno == ESRCH
 }
 
 final class MainActorRef<T>: Sendable {
