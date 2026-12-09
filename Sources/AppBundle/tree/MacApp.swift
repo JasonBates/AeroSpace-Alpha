@@ -202,6 +202,7 @@ final class MacApp: AbstractApp {
                 // normalizeLayoutReason) can be stale, so re-check the live AX attribute right before
                 // acting instead of trusting state computed earlier in the same event.
                 guard window.get(Ax.minimizedAttr) != true else { return }
+                try job.checkCancellation()
                 UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
                 let didFocus = aeroMakeKeyWindow(pid, nativeWindowId)
                 UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
