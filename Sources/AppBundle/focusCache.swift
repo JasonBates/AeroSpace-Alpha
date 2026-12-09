@@ -45,7 +45,14 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
                 workspaceFocusHold = nil
             }
             if let nativeFocused, !isActivationArtifact(nativeFocused) {
-                _ = nativeFocused.focusWindow()
+                // focusWindow() fails while the window has no visualWorkspace yet (still parked in the
+                // minimized/hidden container, about to be relayouted by normalizeLayoutReason). Leave
+                // lastKnownNativeFocusedWindowId stale so the next refresh retries once it's back in the
+                // tree, instead of giving up on adopting focus for it permanently.
+                guard nativeFocused.focusWindow() else {
+                    nativeFocused.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused.windowId
+                    return
+                }
             }
         }
         lastKnownNativeFocusedWindowId = nativeFocused?.windowId

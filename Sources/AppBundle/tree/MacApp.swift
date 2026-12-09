@@ -197,6 +197,12 @@ final class MacApp: AbstractApp {
         {
             guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
             MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid, nsApp] window, job in
+                // Raising/activating a minimized window un-miniaturizes it on macOS. The caller's view of
+                // the window (e.g. still parented to its old tiling container, mid-race with
+                // normalizeLayoutReason) can be stale, so re-check the live AX attribute right before
+                // acting instead of trusting state computed earlier in the same event.
+                guard window.get(Ax.minimizedAttr) != true else { return }
+                try job.checkCancellation()
                 UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
                 let didFocus = aeroMakeKeyWindow(pid, nativeWindowId)
                 UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
@@ -228,6 +234,8 @@ final class MacApp: AbstractApp {
             nsApp.activate(options: .activateIgnoringOtherApps)
         } else {
             MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
+                // See the matching guard in the private-focus branch above: re-check live state, not stale caller state.
+                guard window.get(Ax.minimizedAttr) != true else { return }
                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                 try performNativeFocus(
                     job: job,
