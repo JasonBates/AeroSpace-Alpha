@@ -223,8 +223,32 @@ func normalizeLayoutReason() async throws {
         let windows: [Window] = workspace.allLeafWindowsRecursive
         try await _normalizeLayoutReason(workspace: workspace, windows: windows)
     }
-    try await _normalizeLayoutReason(workspace: globalFocus.workspace, windows: macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self))
+    for window in macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self) {
+        try await _normalizeLayoutReason(workspace: unminimizeWorkspace(for: window), windows: [window])
+    }
     try await validateStillPopups()
+}
+
+private let macosMinimizedFromWorkspaceKey = TreeNodeUserDataKey<String>(key: "macosMinimizedFromWorkspace")
+
+/// Park a window that macOS minimized, remembering its workspace so it comes back to the same place
+@MainActor func bindToMacosMinimizedContainer(_ window: Window) {
+    if let workspace = window.nodeWorkspace {
+        window.putUserData(key: macosMinimizedFromWorkspaceKey, data: workspace.name)
+    }
+    window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+}
+
+/// A window restored from the Dock goes back to the workspace it was minimized from. If that workspace is
+/// no longer shown, it goes to the workspace now shown on the same monitor: a window on a hidden workspace
+/// stays off-screen, and while its app has another visible window macOS's focus on it isn't adopted
+/// (isActivationArtifact), so its workspace would never come up. The global focus (often another monitor
+/// than the Dock click) is the fallback for a window minimized without a known workspace.
+@MainActor private func unminimizeWorkspace(for window: Window) -> Workspace {
+    guard let name = window.getUserData(key: macosMinimizedFromWorkspaceKey),
+          let workspace = Workspace.all.first(where: { $0.name == name })
+    else { return globalFocus.workspace }
+    return workspace.isVisible ? workspace : workspace.workspaceMonitorInfo.visibleWorkspace
 }
 
 @MainActor private func validateStillPopups() async throws {
@@ -252,7 +276,7 @@ func normalizeLayoutReason() async throws {
                         enterMacOsNativeFullscreen(window: window, workspace: workspace)
                     case isMacosMinimized:
                         window.layoutReason = .macos(prevParentKind: parent.kind)
-                        window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+                        bindToMacosMinimizedContainer(window)
                     case isMacosWindowOfHiddenApp:
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
