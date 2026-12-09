@@ -42,6 +42,22 @@ final class PersistedLayoutTest: XCTestCase {
         assertEquals(Workspace.get(byName: "restart").rootTilingContainer.allLeafWindowsRecursive.count, 0)
     }
 
+    func testFocusedWindowKeepsFocusWhenItMovesBack() async throws {
+        let a = Workspace.get(byName: "a")
+        let b = Workspace.get(byName: "b")
+        let w1 = window(1, a.rootTilingContainer)
+        let w2 = window(2, b.rootTilingContainer)
+        let saved = capturePersistedLayout()
+
+        let restart = Workspace.get(byName: "restart")
+        scatter([w1, w2], onto: restart)
+        assertTrue(w2.focusWindow()) // macOS reports it focused before the layout is applied
+        try await applyPersistedLayout(saved, to: [w1, w2])
+
+        assertTrue(globalFocus.windowOrNil === w2)
+        assertEquals(globalFocus.workspace.name, "b")
+    }
+
     func testClosedWindowsArePrunedAndNewWindowsStay() async throws {
         let a = Workspace.get(byName: "a")
         let w1 = window(1, a.rootTilingContainer)

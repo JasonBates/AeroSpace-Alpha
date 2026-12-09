@@ -181,6 +181,9 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
         present[id] = window
     }
     if present.isEmpty { return [] }
+    // The focus is a window and the workspace it was on. Moving the window to another workspace separates the
+    // two, and the focus then falls back to the workspace alone. Focus the window again once it is in place
+    let focusedWindow = globalFocus.windowOrNil
     let restoredWindows = present.values.map(ObjectIdentifier.init).toSet()
     let monitorByCorner = globalUnsortedMonitorInfos.grouped { $0.rect.topLeftCorner }
     // A window's parent is a weak reference. The replaced roots must outlive the loop: windows still bound to
@@ -237,6 +240,9 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
         if restoredOnMonitor {
             _ = monitorInfo?.setVisibleWorkspace(Workspace.get(byName: monitor.visibleWorkspace))
         }
+    }
+    if let focusedWindow, restoredWindows.contains(ObjectIdentifier(focusedWindow)) {
+        _ = focusedWindow.focusWindow()
     }
     return present.keys.toSet()
 }
