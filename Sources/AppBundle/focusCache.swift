@@ -32,6 +32,7 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
         return
     }
     if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
+        var isAdopted = true
         if let nativeFocused, isPulledOffHeldWorkspace(nativeFocused, hold: workspaceFocusHold) {
             // Keep the workspace, and take the keystrokes from the parked window macOS keyed
             if let window = globalFocus.windowOrNil {
@@ -49,13 +50,10 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
                 // minimized/hidden container, about to be relayouted by normalizeLayoutReason). Leave
                 // lastKnownNativeFocusedWindowId stale so the next refresh retries once it's back in the
                 // tree, instead of giving up on adopting focus for it permanently.
-                guard nativeFocused.focusWindow() else {
-                    nativeFocused.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused.windowId
-                    return
-                }
+                isAdopted = nativeFocused.focusWindow()
             }
         }
-        lastKnownNativeFocusedWindowId = nativeFocused?.windowId
+        if isAdopted { lastKnownNativeFocusedWindowId = nativeFocused?.windowId }
     }
     nativeFocused?.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
 }

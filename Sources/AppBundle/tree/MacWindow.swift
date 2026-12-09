@@ -173,9 +173,6 @@ final class MacWindow: Window {
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == true }
 
     @MainActor override func nativeFocus() {
-        // Raising/activating a minimized window is exactly what un-miniaturizes it on macOS. Refuse once
-        // the tree has already recognized the window as minimized, so no caller can pop it back open.
-        if parent is MacosMinimizedWindowsContainer { return }
         macApp.nativeFocus(windowId)
     }
 
