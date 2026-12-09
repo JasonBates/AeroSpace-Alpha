@@ -661,6 +661,13 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.hiddenWindowsOcclusionCover, false)
     }
 
+    func testParseRestoreLayoutOnStartup() {
+        assertEquals(parseConfig("").config.restoreLayoutOnStartup, true)
+        let result = parseConfig("restore-layout-on-startup = false")
+        assertEquals(result.errors, [])
+        assertEquals(result.config.restoreLayoutOnStartup, false)
+    }
+
     func testParseFocusedWindowBorder() { // upstream PR #2107
         let defaults = parseConfig("")
         assertEquals(defaults.errors, [])

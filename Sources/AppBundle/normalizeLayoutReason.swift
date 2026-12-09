@@ -233,7 +233,9 @@ func normalizeLayoutReason() async throws {
         let windowLevel = try await popup.getWindowLevel(.cancellable)
         if try await popup.isWindowHeuristic(windowLevel, .cancellable) {
             try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable)
-            await runOnWindowDetected(ifConventional: popup)
+            if try await !restorePersistedPlacementIfNeeded(newlyDetectedWindow: popup) {
+                await runOnWindowDetected(ifConventional: popup)
+            }
         }
     }
 }

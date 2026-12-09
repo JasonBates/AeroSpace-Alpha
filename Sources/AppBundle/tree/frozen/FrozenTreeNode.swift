@@ -30,7 +30,7 @@ struct FrozenContainer: Sendable {
         }
         layout = container.layout
         orientation = container.orientation
-        weight = getWeightOrNil(container) ?? 1
+        weight = frozenWeightOrNil(container) ?? 1
     }
 }
 
@@ -40,10 +40,10 @@ struct FrozenWindow: Sendable {
 
     @MainActor init(_ window: Window) {
         id = window.windowId
-        weight = getWeightOrNil(window) ?? 1
+        weight = frozenWeightOrNil(window) ?? 1
     }
 }
 
-@MainActor private func getWeightOrNil(_ node: TreeNode) -> CGFloat? {
+@MainActor func frozenWeightOrNil(_ node: TreeNode) -> CGFloat? {
     ((node.parent as? TilingContainer)?.orientation).map { node.getWeight($0) }
 }

@@ -75,7 +75,9 @@ final class MacWindow: Window {
         defer { window.isAwaitingOnWindowDetected = false }
 
         try await debugWindowsIfRecording(window, .cancellable)
-        if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
+        if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window),
+           try await !restorePersistedPlacementIfNeeded(newlyDetectedWindow: window)
+        {
             await runOnWindowDetected(ifConventional: window)
         }
         return window
@@ -350,8 +352,9 @@ func runOnWindowDetected(ifConventional window: Window) async {
     }
 }
 
+/// Tells `aerospace subscribe` listeners about the window and starts tracking its workspace
 @MainActor
-func onWindowDetected(_ env: CmdEnv, _ io: CmdIo, _ window: Window) async -> Int32ExitCode {
+func announceDetectedWindow(_ window: Window) {
     broadcastEvent(.windowDetected(
         windowId: window.windowId,
         workspace: window.nodeWorkspace?.name,
@@ -360,6 +363,11 @@ func onWindowDetected(_ env: CmdEnv, _ io: CmdIo, _ window: Window) async -> Int
     ))
     // on-window-detected callbacks may move the window. Remember where it started so the move is reported
     rememberWindowWorkspace(window)
+}
+
+@MainActor
+func onWindowDetected(_ env: CmdEnv, _ io: CmdIo, _ window: Window) async -> Int32ExitCode {
+    announceDetectedWindow(window)
     var lastExitCode = Int32ExitCode.succ
     for callback in config.onWindowDetected where await callback.matches(window) {
         lastExitCode = await callback.run.run(env.withWindowId(window.windowId), io)

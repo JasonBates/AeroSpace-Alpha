@@ -540,6 +540,8 @@ defaults write com.apple.spaces spans-displays -bool true && killall SystemUISer
 
 You can use `on-window-detected` config option to run commands every time a new window is detected.
 
+A window that AeroSpace puts back where it was after a restart (see `restore-layout-on-startup` in the default config) is not a new window, and the callbacks don't run for it.
+
 [source,toml]
 ----
 on-window-detected = [

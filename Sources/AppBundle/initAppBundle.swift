@@ -26,6 +26,7 @@ import Foundation
                 .min()?
                 .focusWorkspace()
         }
+        loadPersistedLayoutAtStartup()
         await runHeavyCompleteRefreshSession(
             .startup,
             // It's important for the first initialization to be non cancellable
@@ -33,8 +34,9 @@ import Foundation
             assumeCancellable: false,
             layoutWorkspaces: false,
         )
+        let isLayoutRestored = await restorePersistedLayoutAtStartup()
         try await runLightSession(.startup, .forceRun) {
-            smartLayoutAtStartup()
+            if !isLayoutRestored { smartLayoutAtStartup() }
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
         }
     }

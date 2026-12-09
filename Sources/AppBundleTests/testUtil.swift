@@ -17,6 +17,7 @@ let projectRoot: URL = {
 func setUpWorkspacesForTests() {
     launchPlacement.cancelAll(reason: "test-reset")
     resetClosedWindowsCache()
+    resetPersistedLayoutStateForTests()
     forgetDisplacedWorkspacesForTests()
     setMonitorInfosForTests(nil)
     forgetDisplacedWorkspacesForTests() // Removing the previous test's monitors remembers their workspaces' homes

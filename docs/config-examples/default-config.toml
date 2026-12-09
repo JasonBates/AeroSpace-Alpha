@@ -74,6 +74,11 @@ automatically-unhide-macos-hidden-apps = false
 # Cover the one-point sliver of windows parked in a hide corner with an opaque, click-through strip, so macOS
 # reports them as occluded and apps that throttle on occlusion (browsers, Electron) stop rendering them.
 # Fallback value (if you omit the key): hidden-windows-occlusion-cover = true
+
+# Put windows back where they were after AeroSpace restarts (an upgrade, a crash, Quit and reopen), as long as
+# their apps kept running. 'on-window-detected' callbacks don't run for a window that is put back.
+# Fallback value (if you omit the key): restore-layout-on-startup = true
+restore-layout-on-startup = true
 hidden-windows-occlusion-cover = true
 
 # Draw a colored border around the currently focused window.
