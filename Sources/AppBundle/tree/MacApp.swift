@@ -426,13 +426,14 @@ final class MacApp: AbstractApp {
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint]) in
                 var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
-                let (axWindows, error) = axApp.threadGuarded.getOrError(requireCompleteEnumeration ? Ax.launchBaselineWindowsAttr : Ax.windowsAttr)
+                let axWindowsResult = axApp.threadGuarded.getResult(requireCompleteEnumeration ? Ax.launchBaselineWindowsAttr : Ax.windowsAttr)
+                let axWindows = axWindowsResult.valueOrNil
                 // The normal refresh tolerates unavailable AX attributes. A launch baseline must
                 // distinguish a successful empty array from an unreadable/failed enumeration.
-                if requireCompleteEnumeration && (error != .success || axWindows == nil) {
+                if requireCompleteEnumeration && axWindows == nil {
                     throw LaunchWindowBaselineError.unavailable
                 }
-                var unresponsive = error == .cannotComplete
+                var unresponsive = if case .timeout = axWindowsResult { true } else { false }
                 var windowServerWindowIds: Set<UInt32>?
                 if frontmostAppBundleId != lockScreenAppBundleId {
                     tracked = try tracked.filter { entry in
@@ -457,7 +458,7 @@ final class MacApp: AbstractApp {
                     }
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
-                    attributeSucceeded: error == .success,
+                    attributeSucceeded: axWindows != nil,
                     enumerated: axWindows.map { Set($0.map(\.windowId)) },
                     tracked: Set(tracked.keys),
                 ) {

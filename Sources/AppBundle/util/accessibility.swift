@@ -336,29 +336,20 @@ private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
     let potentialWindow = castToAxUiElementMock(any as AnyObject)
     // Filter out non-window objects (e.g. Finder's desktop)
     return switch potentialWindow.containingNativeWindowId() {
-        case let windowId?: (windowId, potentialWindow)
-        case nil: nil
+        case .succ(let windowId): (windowId, potentialWindow)
+        case .fail, .timeout: nil
     }
 }
 
 extension AXUIElement: AxUiElementMock {
-    func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? {
+    func getResult<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var raw: AnyObject?
-        return unsafe AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw) == .success
-            ? raw.flatMap(attr.getter)
-            : nil
-    }
-
-    /// Like `get`, but keeps the AXError, so callers can tell "the attribute has no value" apart from
-    /// "the app didn't respond in time" (.cannotComplete). `value` is non-nil only when `error == .success`
-    func getOrError<Attr: ReadableAttr>(_ attr: Attr) -> (value: Attr.T?, error: AXError) {
-        let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
-        defer { signposter.endInterval(#function, state) }
-        var raw: AnyObject?
-        let error = unsafe AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw)
-        return error == .success ? (raw.flatMap(attr.getter), .success) : (nil, error)
+        return switch unsafe AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw) {
+            case .success: raw.flatMap(attr.getter).map(AxResult.succ) ?? .fail
+            case let error: .init(error)
+        }
     }
 
     @discardableResult func set<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> Bool {
@@ -369,13 +360,14 @@ extension AXUIElement: AxUiElementMock {
         return AXUIElementSetAttributeValue(self, attr.key as CFString, value) == .success
     }
 
-    func containingNativeWindowId() -> CGWindowID? {
+    func containingNativeWindowId() -> AxResult<CGWindowID> {
         let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var cgWindowId = CGWindowID()
-        return unsafe _AXUIElementGetWindow(self, &cgWindowId) == .success && cgWindowId != kCGNullWindowID
-            ? cgWindowId
-            : nil
+        return switch unsafe _AXUIElementGetWindow(self, &cgWindowId) {
+            case .success: cgWindowId != kCGNullWindowID ? .succ(cgWindowId) : .fail
+            case let error: .init(error)
+        }
     }
 
     /// Same as ``containingNativeWindowId()``, but keeps the error.
@@ -391,6 +383,27 @@ extension AXUIElement: AxUiElementMock {
     var pid: pid_t? {
         var pid: pid_t = 0
         return unsafe AXUIElementGetPid(self, &pid) == .success ? pid : nil
+    }
+}
+
+/// The result of an AX read. Unlike a plain optional, it tells "the attribute has no value" (`.fail`) apart from
+/// "the app didn't answer in time" (`.timeout`), so that a slow app isn't mistaken for a missing attribute.
+/// Ported from upstream 613ce915
+enum AxResult<T> {
+    case succ(T)
+    case fail
+    case timeout
+
+    fileprivate init(_ error: AXError) {
+        // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
+        self = error == .cannotComplete ? .timeout : .fail
+    }
+
+    var valueOrNil: T? {
+        switch self {
+            case .succ(let value): value
+            case .fail, .timeout: nil
+        }
     }
 }
 
