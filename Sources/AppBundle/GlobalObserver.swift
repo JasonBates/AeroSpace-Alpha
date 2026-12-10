@@ -65,6 +65,25 @@ enum GlobalObserver {
         }
     }
 
+    /// Whether the last left mouse-down landed on the desktop rather than on a window or the Dock. Read at
+    /// mouse-down: by mouse-up a window being minimized may already have animated away from under the cursor
+    @MainActor private static var mouseDownWasOnDesktop = false
+
+    @MainActor private static func isDesktop(at point: CGPoint) -> Bool {
+        let options = CGWindowListOption(arrayLiteral: .optionOnScreenOnly, .excludeDesktopElements)
+        guard let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return true }
+        return !infos.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != myPid,
+                  ((info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0,
+                  let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  (0 ... 20).contains(layer), // Normal, floating, modal panel, Dock. Higher layers are often click-through overlays
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict)
+            else { return false }
+            return bounds.contains(point)
+        }
+    }
+
     @MainActor
     static func initObserver() {
         let nc = NSWorkspace.shared.notificationCenter
@@ -85,6 +104,7 @@ enum GlobalObserver {
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { @MainActor _ in
             workspaceFocusHold = nil // A click is a request, not fallout of a close
+            mouseDownWasOnDesktop = isDesktop(at: mouseLocation)
             FocusedWindowBorder.shared.startTracking()
             if FocusMode.shared.isActive && !FocusMode.shared.containsFocusedWindow(at: mouseLocation) {
                 FocusMode.shared.stop()
@@ -96,6 +116,7 @@ enum GlobalObserver {
             // Before the guard: leftMouseDown starts tracking even while AeroSpace is disabled
             FocusedWindowBorder.shared.stopTracking()
             guard let token: RunSessionGuard = .isServerEnabled else { return }
+            let wasOnDesktop = mouseDownWasOnDesktop
             // todo reduce number of refreshSession in the callback
             //  resetManipulatedWithMouseIfPossible might call its own refreshSession
             //  The end of the callback calls refreshSession
@@ -107,8 +128,12 @@ enum GlobalObserver {
                 let mouseLocation = mouseLocation
                 let clickedMonitor = mouseLocation.monitorApproximation
                 switch true {
-                    // Detect clicks on desktop of different monitors
-                    case clickedMonitor.visibleRect.contains(mouseLocation) &&
+                    // Detect clicks on desktop of different monitors. Only the desktop: a click on a window or the
+                    // Dock activates its app, which may not have updated globalFocus yet (Finder is slow). Focusing the
+                    // workspace then raised its most recent window over the clicked one, or un-minimized a window
+                    // whose minimize button was clicked
+                    case wasOnDesktop &&
+                    clickedMonitor.visibleRect.contains(mouseLocation) &&
                     clickedMonitor.visibleWorkspace != globalFocus.workspace &&
                     !FocusMode.shared.containsFocusedWindow(at: mouseLocation):
                         _ = try await runLightSession(.globalObserverLeftMouseUp, token) {
