@@ -151,6 +151,30 @@ final class MonitorTest: XCTestCase {
         assertEquals(try await window.getAxRect(.nonCancellable), tiled)
     }
 
+    func testUnminimizeAfterItsWorkspaceWasCollectedReturnsToItsMonitor() async throws {
+        let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080))
+        let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080))
+        setMonitorInfosForTests([left, right])
+        let leftWorkspace = Workspace.get(byName: "left")
+        TestWindow.new(id: 1, parent: leftWorkspace.rootTilingContainer)
+        assertTrue(left.setVisibleWorkspace(leftWorkspace))
+        let scratch = Workspace.get(byName: "scratch")
+        let window = TestWindow.new(id: 2, parent: scratch.rootTilingContainer)
+        assertTrue(right.setVisibleWorkspace(scratch))
+
+        window.isMacosMinimizedForTest = true
+        try await normalizeLayoutReason() // The last window of "scratch" goes to the Dock
+        assertTrue(right.setVisibleWorkspace(Workspace.get(byName: "other")))
+        assertTrue(leftWorkspace.focusWorkspace()) // Focus is on the other monitor at the Dock click
+        Workspace.garbageCollectUnusedWorkspaces()
+        assertTrue(Workspace.all.allSatisfy { $0.name != "scratch" })
+
+        window.isMacosMinimizedForTest = false
+        try await normalizeLayoutReason()
+
+        assertEquals(window.nodeWorkspace?.name, "other")
+    }
+
     func testGarbageCollectedWorkspaceLeavesTheTree() {
         let workspace = Workspace.get(byName: "collected")
         let container = workspace.parent
