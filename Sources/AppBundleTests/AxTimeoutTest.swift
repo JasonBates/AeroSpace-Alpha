@@ -57,6 +57,25 @@ final class AxTimeoutTest: XCTestCase {
         assertEquals(window.isDialogHeuristic(.ghostty, .normalWindow), .succ(false))
     }
 
+    /// Upstream ee90359d (AX timeout 5/n): the native tab fingerprint is read once and kept, so it must be complete
+    func testNativeTabFingerprintIsNotTakenFromATimedOutRead() {
+        let window = standardWindow()
+        assertEquals(
+            axNativeTabGroupFingerprint(of: window),
+            .succ(AxNativeTabGroupFingerprint(axSubrole: kAXStandardWindowSubrole, hasCloseButton: true, hasFullscreenButton: true, hasMinimizeButton: true)),
+        )
+        for key in [Ax.subroleAttr.key, Ax.closeButtonAttr.key, Ax.fullscreenButtonAttr.key, Ax.minimizeButtonAttr.key] {
+            var timingOut = window
+            timingOut.timedOut = [key]
+            assertEquals(axNativeTabGroupFingerprint(of: timingOut), .timeout, additionalMsg: key)
+        }
+        // Missing attributes are a real answer: an overlay without buttons
+        assertEquals(
+            axNativeTabGroupFingerprint(of: FakeAxElement()),
+            .succ(AxNativeTabGroupFingerprint(axSubrole: "", hasCloseButton: false, hasFullscreenButton: false, hasMinimizeButton: false)),
+        )
+    }
+
     func testMissingAttributeIsAnAnswerButTimeoutIsNot() {
         assertEquals(AxResult<Int>.succ(1).asResOrTimeout, .succ(1))
         assertEquals(AxResult<Int>.fail.asResOrTimeout, .succ(nil))

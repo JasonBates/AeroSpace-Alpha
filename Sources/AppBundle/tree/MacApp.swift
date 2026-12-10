@@ -162,7 +162,7 @@ final class MacApp: AbstractApp {
         let focused = try await thread?.runInLoop(cm) { [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
             switch axApp.threadGuarded.getResult(Ax.focusedWindowAttr) {
                 case .succ(let focused):
-                    .succ(try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax.cast, pid, job)?.windowId)
+                    try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax.cast, pid, job).map { $0?.windowId }
                 case .fail: .succ(nil)
                 case .timeout: .timeout
             }
@@ -468,7 +468,12 @@ final class MacApp: AbstractApp {
                 if !unresponsive {
                     for (id, window) in axWindows ?? [] {
                         try job.checkCancellation()
-                        try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job)
+                        // The window is tracked by the retry. Until then the enumeration is incomplete: no closure,
+                        // no native tab swap is concluded from it
+                        if case .timeout = try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job) {
+                            unresponsive = true
+                            break
+                        }
                     }
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
@@ -661,6 +666,23 @@ struct AxNativeTabGroupFingerprint: Equatable, Sendable {
     var hasMinimizeButton: Bool
 }
 
+/// The fingerprint is read once, when the window is first tracked, and kept for good. A read that timed out would
+/// leave a bogus one (no subrole, no buttons) that matches the wrong window in a native tab swap or misses the
+/// right one, so the window is tracked on a later refresh instead. Upstream ee90359d
+func axNativeTabGroupFingerprint(of ax: AxUiElementMock) -> ResOrTimeout<AxNativeTabGroupFingerprint> {
+    guard case .succ(let subrole) = ax.getResult(Ax.subroleAttr).asResOrTimeout,
+          case .succ(let closeButton) = ax.getResult(Ax.closeButtonAttr).asResOrTimeout,
+          case .succ(let fullscreenButton) = ax.getResult(Ax.fullscreenButtonAttr).asResOrTimeout,
+          case .succ(let minimizeButton) = ax.getResult(Ax.minimizeButtonAttr).asResOrTimeout
+    else { return .timeout }
+    return .succ(AxNativeTabGroupFingerprint(
+        axSubrole: subrole ?? "",
+        hasCloseButton: closeButton != nil,
+        hasFullscreenButton: fullscreenButton != nil,
+        hasMinimizeButton: minimizeButton != nil,
+    ))
+}
+
 func nativeTabFingerprintsMatch(_ background: AxNativeTabGroupFingerprint?, _ frontmost: AxNativeTabGroupFingerprint?) -> Bool {
     guard let background, let frontmost else { return false }
     return background == frontmost
@@ -681,43 +703,39 @@ private final class AxWindow {
         self.axSubscriptions = axSubscriptions
     }
 
-    static func new(windowId: UInt32, _ ax: AXUIElement, _ pid: pid_t, _ job: RunLoopJob) throws -> AxWindow? {
+    /// `.timeout` if the fingerprint couldn't be read in time; `.succ(nil)` if the window can't be subscribed to
+    static func new(windowId: UInt32, _ ax: AXUIElement, _ pid: pid_t, _ job: RunLoopJob) throws -> ResOrTimeout<AxWindow?> {
+        // Before subscribing, so that a timeout doesn't create subscriptions only to drop them
+        guard case .succ(let fingerprint) = axNativeTabGroupFingerprint(of: ax) else { return .timeout }
         let handlers: HandlerToNotifKeyMapping = unsafe [
             (refreshObs, [kAXUIElementDestroyedNotification, kAXWindowDeminiaturizedNotification, kAXWindowMiniaturizedNotification]),
             (movedObs, [kAXMovedNotification]),
             (resizedObs, [kAXResizedNotification]),
         ]
         let subscriptions = try unsafe AxSubscription.bulkSubscribe(pid, ax, job, handlers)
-        if subscriptions.isEmpty { return nil }
-        let fingerprint = AxNativeTabGroupFingerprint(
-            axSubrole: ax.get(Ax.subroleAttr) ?? "",
-            hasCloseButton: ax.get(Ax.closeButtonAttr) != nil,
-            hasFullscreenButton: ax.get(Ax.fullscreenButtonAttr) != nil,
-            hasMinimizeButton: ax.get(Ax.minimizeButtonAttr) != nil,
-        )
-        return AxWindow(windowId: windowId, ax, fingerprint, subscriptions)
+        if subscriptions.isEmpty { return .succ(nil) }
+        return .succ(AxWindow(windowId: windowId, ax, fingerprint, subscriptions))
     }
 }
 
 extension [UInt32: AxWindow] {
-    @discardableResult fileprivate mutating func getOrRegisterAxWindow(
+    /// `.succ(nil)` while the mouse is down or if the window can't be subscribed to. `.timeout` if the app didn't
+    /// answer in time: unlike the other two, the refresh is then incomplete
+    fileprivate mutating func getOrRegisterAxWindow(
         windowId id: UInt32,
         _ axWindow: AXUIElement,
         _ pid: pid_t,
         _ job: RunLoopJob,
-    ) throws -> AxWindow? {
-        if let existing = self[id] { return existing }
+    ) throws -> ResOrTimeout<AxWindow?> {
+        if let existing = self[id] { return .succ(existing) }
         // Delay new window detection if mouse is down
         // It helps with apps that allow dragging their tabs out to create new windows
         // https://github.com/nikitabobko/AeroSpace/issues/1001
-        if isLeftMouseButtonDown { return nil }
+        if isLeftMouseButtonDown { return .succ(nil) }
 
-        if let window = try AxWindow.new(windowId: id, axWindow, pid, job) {
-            self[id] = window
-            return window
-        } else {
-            return nil
-        }
+        let window = try AxWindow.new(windowId: id, axWindow, pid, job)
+        if case .succ(let window?) = window { self[id] = window }
+        return window
     }
 }
 
