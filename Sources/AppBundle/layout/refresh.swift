@@ -5,11 +5,9 @@ import Common
 private(set) var activeRefreshTask: Task<(), any Error>? = nil
 
 @MainActor
-private var enumerationRetryTask: Task<(), Never>? = nil
+private var refreshRetry = RefreshRetryState()
 @MainActor
-private var enumerationRetryDue: ContinuousClock.Instant? = nil
-@MainActor
-private var enumerationRetryBackoff = RefreshRetryBackoff()
+private var refreshRetryTimer: Task<(), Never>? = nil
 /// Unit tests don't start retries: one would run a refresh session against the real desktop in a later test
 @MainActor
 var enumerationRetryRequestsForTests: [RefreshRetryCause] = []
@@ -30,22 +28,61 @@ enum RefreshRetryCause: Hashable {
     case nativeWindow(pid_t, UInt32)
 }
 
-/// Backoff per cause, so that one window or app that keeps timing out backs off to 30 seconds without making a
-/// new, transient timeout elsewhere wait that long too. A cause no longer seen during a complete refresh
-/// session is resolved, and starts from the short delay again next time
-struct RefreshRetryBackoff {
+/// When the refresh retry runs, and how long each cause waits. A state machine without clock or tasks of its own:
+/// scheduleEnumerationRetry arms the one timer it asks for, and runHeavyCompleteRefreshSession reports sessions.
+///
+/// - A retry never cancels a running complete refresh session. One that comes due meanwhile runs when the session
+///   ends. Otherwise, while an app is hung, a session that takes longer than the retry delay (every read of the hung
+///   app costs the whole timeout) would be cancelled by the retry, and the next one too, so no session would ever
+///   reach the layout.
+/// - Each cause backs off on its own, by the retries fired for it: 1, 2, 4 ... 30 seconds while it persists, whether
+///   or not sessions complete in between. A cause not seen during a complete session is resolved and starts afresh.
+///   So one stuck window or app backs off without making a new, transient timeout elsewhere wait as long.
+struct RefreshRetryState {
     private var attempts: [RefreshRetryCause: Int] = [:]
-    private var seenSinceLastSession: Set<RefreshRetryCause> = []
+    private var awaitingRetry: Set<RefreshRetryCause> = []
+    private var seenSinceCompletedSession: Set<RefreshRetryCause> = []
+    private var due: ContinuousClock.Instant? = nil
+    private var runningSessions = 0
+    private var isRetryWanted = false
 
-    /// The delay before the retry for this cause. One attempt per session, however often the cause is seen in it
-    mutating func nextDelaySeconds(for cause: RefreshRetryCause) -> Int {
-        if seenSinceLastSession.insert(cause).inserted { attempts[cause, default: 0] += 1 }
-        return enumerationRetryDelaySeconds(attempt: attempts[cause, default: 1] - 1)
+    /// Returns the time to (re)arm the timer for, or nil if the pending retry already comes early enough
+    mutating func requested(_ cause: RefreshRetryCause, now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        awaitingRetry.insert(cause)
+        seenSinceCompletedSession.insert(cause)
+        if isRetryWanted { return nil } // Runs as soon as the current session ends
+        let newDue = now + .seconds(enumerationRetryDelaySeconds(attempt: attempts[cause, default: 0]))
+        if let due, due <= newDue { return nil }
+        due = newDue
+        return newDue
     }
 
-    mutating func refreshSessionCompleted() {
-        attempts = attempts.filter { seenSinceLastSession.contains($0.key) }
-        seenSinceLastSession = []
+    /// The timer fired. Returns true if a session should start now, false if it waits for the running one to end
+    mutating func retryFired() -> Bool {
+        due = nil
+        for cause in awaitingRetry { attempts[cause, default: 0] += 1 }
+        awaitingRetry = []
+        if runningSessions > 0 {
+            isRetryWanted = true
+            return false
+        }
+        return true
+    }
+
+    mutating func sessionStarted() {
+        runningSessions += 1
+    }
+
+    /// `completed` is false for a cancelled session. Returns true if the retry that came due meanwhile should start now
+    mutating func sessionEnded(completed: Bool) -> Bool {
+        runningSessions = max(0, runningSessions - 1)
+        if completed {
+            attempts = attempts.filter { seenSinceCompletedSession.contains($0.key) }
+            seenSinceCompletedSession = []
+        }
+        guard runningSessions == 0, isRetryWanted else { return false }
+        isRetryWanted = false
+        return true
     }
 }
 
@@ -58,17 +95,19 @@ func scheduleEnumerationRetry(_ cause: RefreshRetryCause) {
         enumerationRetryRequestsForTests.append(cause)
         return
     }
-    let due = ContinuousClock.now + .seconds(enumerationRetryBackoff.nextDelaySeconds(for: cause))
-    if let enumerationRetryDue, enumerationRetryDue <= due { return }
-    enumerationRetryTask?.cancel()
-    enumerationRetryDue = due
-    enumerationRetryTask = Task.startUnstructured { @MainActor in
+    guard let due = refreshRetry.requested(cause, now: .now) else { return }
+    refreshRetryTimer?.cancel()
+    refreshRetryTimer = Task.startUnstructured { @MainActor in
         try? await Task.sleep(until: due, clock: .continuous)
-        if Task.isCancelled { return } // Replaced by an earlier retry, which owns the state now
-        enumerationRetryTask = nil
-        enumerationRetryDue = nil
-        scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"))
+        if Task.isCancelled { return } // Replaced by an earlier retry
+        refreshRetryTimer = nil
+        if refreshRetry.retryFired() { startEnumerationRetrySession() }
     }
+}
+
+@MainActor
+private func startEnumerationRetrySession() {
+    scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"))
 }
 
 @MainActor
@@ -97,6 +136,7 @@ func runHeavyCompleteRefreshSession(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     if !TrayMenuModel.shared.isEnabled { return }
+    refreshRetry.sessionStarted()
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
             try await syncFocusFromMacOs(.cancellable)
@@ -114,12 +154,11 @@ func runHeavyCompleteRefreshSession(
         }
     }
     switch res {
-        case .success(()):
-            enumerationRetryBackoff.refreshSessionCompleted()
-            savePersistedLayoutIfChanged()
+        case .success(()): savePersistedLayoutIfChanged()
         case .failure(let err as CancellationError): check(assumeCancellable, "Non cancellable refresh session was canceled: \(err) (\(type(of: err)))")
         case .failure(let err): die("Illegal error: \(err)")
     }
+    if refreshRetry.sessionEnded(completed: (try? res.get()) != nil), !isUnitTest { startEnumerationRetrySession() }
 }
 
 @MainActor
