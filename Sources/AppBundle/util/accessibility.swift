@@ -275,6 +275,22 @@ enum Ax {
         key: kAXWindowsAttribute,
         getter: { ($0 as? NSArray)?.compactMap(windowOrNil).map { ($0.windowId, $0.ax.cast) } ?? [] },
     )
+    /// Like windowsAttr, but a list in which the window id of an element timed out is `.timeout`, not a shorter list.
+    /// A shorter list would make that window look invisible, and let a native tab swap be concluded from it
+    static let windowsReportingTimeoutsAttr = ReadableAttrImpl<ResOrTimeout<[WindowIdAndAxUiElement]>>(
+        key: kAXWindowsAttribute,
+        getter: { raw in
+            (raw as? NSArray).map { elements in
+                decodeAxWindowList(elements.map { castToAxUiElementMock($0 as AnyObject).cast }, windowId: { $0.containingNativeWindowId() })
+            }
+        },
+    )
+    /// Like focusedWindowAttr, but `.timeout` if the window id of the focused element timed out. "No focused
+    /// window" would be adopted as a focus change (see syncFocusFromMacOs)
+    static let focusedWindowReportingTimeoutsAttr = ReadableAttrImpl<ResOrTimeout<WindowIdAndAxUiElement?>>(
+        key: kAXFocusedWindowAttribute,
+        getter: { decodeAxWindow(castToAxUiElementMock($0).cast, windowId: { $0.containingNativeWindowId() }) },
+    )
     static let focusedWindowAttr = ReadableAttrImpl<WindowIdAndAxUiElementMock>(
         key: kAXFocusedWindowAttribute,
         getter: windowOrNil,
@@ -330,6 +346,29 @@ private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
 
 typealias WindowIdAndAxUiElement = (windowId: UInt32, ax: AXUIElement)
 typealias WindowIdAndAxUiElementMock = (windowId: UInt32, ax: AxUiElementMock)
+
+/// The window an AX element belongs to. `.succ(nil)` for an element that is no window (e.g. Finder's desktop),
+/// `.timeout` if the app didn't answer in time
+func decodeAxWindow<Element>(_ element: Element, windowId: (Element) -> AxResult<CGWindowID>) -> ResOrTimeout<(windowId: UInt32, ax: Element)?> {
+    switch windowId(element) {
+        case .succ(let id): .succ((id, element))
+        case .fail: .succ(nil)
+        case .timeout: .timeout
+    }
+}
+
+/// The windows of an AX list. If the window id of one element timed out, the whole list is `.timeout`
+func decodeAxWindowList<Element>(_ elements: [Element], windowId: (Element) -> AxResult<CGWindowID>) -> ResOrTimeout<[(windowId: UInt32, ax: Element)]> {
+    var windows: [(windowId: UInt32, ax: Element)] = []
+    for element in elements {
+        switch decodeAxWindow(element, windowId: windowId) {
+            case .succ(let window?): windows.append(window)
+            case .succ(nil): continue
+            case .timeout: return .timeout
+        }
+    }
+    return .succ(windows)
+}
 
 private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
     guard let any else { return nil }
@@ -411,6 +450,17 @@ enum AxResult<T> {
             case .succ(let value): .succ(value)
             case .fail: .succ(nil)
             case .timeout: .timeout
+        }
+    }
+}
+
+extension AxResult {
+    /// For an attribute whose decoder can time out on its own, reading another element
+    func flattened<U>() -> AxResult<U> where T == ResOrTimeout<U> {
+        switch self {
+            case .succ(.succ(let value)): .succ(value)
+            case .succ(.timeout), .timeout: .timeout
+            case .fail: .fail
         }
     }
 }

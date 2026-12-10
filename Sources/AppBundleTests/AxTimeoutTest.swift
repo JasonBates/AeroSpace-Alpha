@@ -76,6 +76,29 @@ final class AxTimeoutTest: XCTestCase {
         )
     }
 
+    /// The window list and the focused window are decoded by reading the window id of each element. A timeout
+    /// there must not turn into "not a window": the list would look complete without that window
+    func testWindowListWithATimedOutElementIsIncompleteNotShorter() {
+        let ids: [String: AxResult<CGWindowID>] = ["a": .succ(1), "desktop": .fail, "slow": .timeout, "b": .succ(2)]
+        let windowId: (String) -> AxResult<CGWindowID> = { ids[$0]! }
+        assertEquals(decodeAxWindowList(["a", "desktop", "b"], windowId: windowId).valueOrNilIfTimeout?.map(\.windowId), [1, 2])
+        XCTAssertNil(decodeAxWindowList(["a", "slow", "b"], windowId: windowId).valueOrNilIfTimeout)
+        XCTAssertNil(decodeAxWindowList(["slow"], windowId: windowId).valueOrNilIfTimeout)
+    }
+
+    func testFocusedElementWhoseWindowIdTimedOutIsNotNoFocusedWindow() {
+        assertEquals(decodeAxWindow("a", windowId: { _ in .succ(7) }).valueOrNilIfTimeout??.windowId, 7)
+        XCTAssertTrue(decodeAxWindow("desktop", windowId: { _ in .fail }).valueOrNilIfTimeout.map { $0 == nil } == true)
+        XCTAssertNil(decodeAxWindow("slow", windowId: { _ in .timeout }).valueOrNilIfTimeout)
+    }
+
+    func testTimeoutOfTheDecoderIsATimeoutOfTheRead() {
+        assertEquals(AxResult<ResOrTimeout<Int>>.succ(.succ(1)).flattened().valueOrNil, 1)
+        assertEquals(AxResult<ResOrTimeout<Int>>.succ(.timeout).flattened().asResOrTimeout, .timeout)
+        assertEquals(AxResult<ResOrTimeout<Int>>.timeout.flattened().asResOrTimeout, .timeout)
+        assertEquals(AxResult<ResOrTimeout<Int>>.fail.flattened().asResOrTimeout, .succ(nil))
+    }
+
     func testMissingAttributeIsAnAnswerButTimeoutIsNot() {
         assertEquals(AxResult<Int>.succ(1).asResOrTimeout, .succ(1))
         assertEquals(AxResult<Int>.fail.asResOrTimeout, .succ(nil))

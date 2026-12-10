@@ -160,10 +160,10 @@ final class MacApp: AbstractApp {
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
         let focused = try await thread?.runInLoop(cm) { [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
-            switch axApp.threadGuarded.getResult(Ax.focusedWindowAttr) {
-                case .succ(let focused):
-                    try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax.cast, pid, job).map { $0?.windowId }
-                case .fail: .succ(nil)
+            switch axApp.threadGuarded.getResult(Ax.focusedWindowReportingTimeoutsAttr).flattened() {
+                case .succ(let focused?):
+                    try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax, pid, job).map { $0?.windowId }
+                case .succ(nil), .fail: .succ(nil)
                 case .timeout: .timeout
             }
         }
@@ -438,7 +438,9 @@ final class MacApp: AbstractApp {
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
                 var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
-                let axWindowsResult = axApp.threadGuarded.getResult(requireCompleteEnumeration ? Ax.launchBaselineWindowsAttr : Ax.windowsAttr)
+                let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
+                    ? axApp.threadGuarded.getResult(Ax.launchBaselineWindowsAttr)
+                    : axApp.threadGuarded.getResult(Ax.windowsReportingTimeoutsAttr).flattened()
                 let axWindows = axWindowsResult.valueOrNil
                 // The normal refresh tolerates unavailable AX attributes. A launch baseline must
                 // distinguish a successful empty array from an unreadable/failed enumeration.
