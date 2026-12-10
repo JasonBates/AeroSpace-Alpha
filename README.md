@@ -32,6 +32,7 @@ It replaces the stock app, uses your existing config as it is, and includes fixe
 - **Adaptive widescreen layouts.** One window sits centred at a comfortable width; the layout widens as you add columns and rows.
 - **Focus Mode.** Centre the window you are working in and dim the rest, then go back to your tiles.
 - **Floating windows that behave.** Resize, centre and nudge them from the keyboard, place them by rule, and drag them across monitors without a jump back.
+- **Windows stay put across a restart.** Upgrade or reopen AeroSpace and every window is back on its workspace, in its tile.
 - **A native focused-window border**, with no extra daemon.
 - **More than twenty upstream fixes** that are not yet in a stock release, each credited to its author.
 
