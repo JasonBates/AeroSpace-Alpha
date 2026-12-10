@@ -135,6 +135,10 @@ One shortcut centres the focused window and dims the others. Press it again, cli
 
 Windows on workspaces you are not looking at no longer flicker at the edge of a neighbouring monitor, and they stop costing GPU time: apps see them as covered and throttle themselves. [More](docs/features.md#hidden-windows-stay-hidden).
 
+### Windows stay put across a restart
+
+Upgrade AeroSpace, or quit and reopen it, and every window is back on its workspace, in its tile at its size, or floating as it was. Stock AeroSpace files each window afresh. `restore-layout-on-startup = false` turns it off. [More](docs/features.md#windows-stay-put-across-a-restart).
+
 ### A native focused-window border
 
 AeroSpace draws the focused-window highlight itself and keeps it on the window while you drag or resize. It replaces JankyBorders and is off by default. [More](docs/features.md#a-native-focused-window-border).
