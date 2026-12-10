@@ -9,8 +9,6 @@ import Foundation
         unsafe _isCli = false
         initServerArgs()
         await waitForAccessibilityPermission_nonCancellable()
-        // The default is 6 seconds. Change it to 1 second
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
         if isDebug {
             await toggleReleaseServerIfDebug(.off)
             interceptTermination(SIGINT)
@@ -37,6 +35,10 @@ import Foundation
             layoutWorkspaces: false,
         )
         let isLayoutRestored = await restorePersistedLayoutAtStartup()
+        // The default is 6 seconds. Change it to 1 second (upstream 110d92ce), but only now: at startup every app is
+        // asked at once, and a window whose read times out during the startup refresh is registered later, past the
+        // one-shot restore of the saved layout, and so loses its exact place in it
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
         try await runLightSession(.startup, .forceRun) {
             if !isLayoutRestored { smartLayoutAtStartup() }
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
