@@ -9,6 +9,8 @@ import Foundation
         unsafe _isCli = false
         initServerArgs()
         await waitForAccessibilityPermission_nonCancellable()
+        // The default is 6 seconds. Change it to 1 second
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
         if isDebug {
             await toggleReleaseServerIfDebug(.off)
             interceptTermination(SIGINT)
