@@ -1,6 +1,10 @@
 import AppKit
 import Common
 
+func appDidNotAnswerInTime(_ question: String) -> String {
+    "The app didn't answer in time \(question). Nothing was changed. Try again"
+}
+
 /// See: MacosNativeFullscreenCommand. Problem ID-B6E178F2
 struct MacosNativeMinimizeCommand: Command {
     let args: MacosNativeMinimizeCmdArgs
@@ -13,7 +17,13 @@ struct MacosNativeMinimizeCommand: Command {
         guard let window = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
-        guard let newState: Bool = try? await !window.isMacosMinimized(.nonCancellable) else { return .fail(io.err(bugPrompt())) }
+        let newState: Bool
+        switch try? await window.isMacosMinimizedOrTimeout(.nonCancellable) {
+            case .succ(let isMinimized): newState = !isMinimized
+            // Don't minimize on a guess: the window would be parked although the app never minimized it
+            case .timeout: return .fail(io.err(appDidNotAnswerInTime("whether the window is minimized")))
+            case nil: return .fail(io.err(bugPrompt()))
+        }
         window.asMacWindow().setNativeMinimized(newState)
         if newState { // minimize
             bindToMacosMinimizedContainer(window)

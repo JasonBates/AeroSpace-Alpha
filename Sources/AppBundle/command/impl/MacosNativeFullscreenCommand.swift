@@ -15,7 +15,14 @@ struct MacosNativeFullscreenCommand: Command {
         guard let window = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
-        guard let prevState = try? await window.isMacosFullscreen(.nonCancellable) else { return .fail(io.err(bugPrompt())) }
+        // A timed out read isn't "not fullscreen": entering again would record the fullscreen container itself as the
+        // place to return to, and the window would be stranded there when it leaves fullscreen
+        let prevState: Bool
+        switch try? await window.isMacosFullscreenOrTimeout(.nonCancellable) {
+            case .succ(let isFullscreen): prevState = isFullscreen
+            case .timeout: return .fail(io.err(appDidNotAnswerInTime("whether the window is in macOS native fullscreen")))
+            case nil: return .fail(io.err(bugPrompt()))
+        }
         let newState: Bool = switch args.toggle {
             case .on: true
             case .off: false

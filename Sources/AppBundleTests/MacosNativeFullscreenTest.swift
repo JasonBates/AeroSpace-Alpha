@@ -208,6 +208,41 @@ final class MacosNativeFullscreenTest: XCTestCase {
         assertEquals(slack.getWeight(.h), 500)
     }
 
+    /// AX timeout series: the toggle doesn't guess. A fullscreen window whose read timed out isn't entered again
+    func testCommandFailsInsteadOfGuessingWhenTheReadTimesOut() async throws {
+        let workspace = Workspace.get(byName: name)
+        let root = workspace.rootTilingContainer
+        TestWindow.new(id: 1, parent: root)
+        let fullscreen = TestWindow.new(id: 2, parent: root)
+        assertTrue(fullscreen.focusWindow())
+        fullscreen.isMacosFullscreenForTest = true
+        try await normalizeLayoutReason()
+        assertTrue(fullscreen.parent === workspace.macOsNativeFullscreenWindowsContainer)
+
+        fullscreen.macosStateReadTimesOutForTest = true
+        let toggle = await parseCommand("macos-native-fullscreen").cmdOrDie.run(.defaultEnv.withWindowId(fullscreen.windowId), .emptyStdin)
+        assertTrue(toggle.exitCode.rawValue != 0)
+        assertTrue(toggle.stderr.joined().contains("didn't answer in time"))
+        assertTrue(fullscreen.isMacosFullscreenForTest)
+        assertTrue(fullscreen.parent === workspace.macOsNativeFullscreenWindowsContainer)
+
+        // Once the app answers, leaving fullscreen puts the window back where it was
+        fullscreen.macosStateReadTimesOutForTest = false
+        fullscreen.isMacosFullscreenForTest = false
+        try await normalizeLayoutReason()
+        assertEquals(root.layoutDescription, .h_tiles([.window(1), .window(2)]))
+    }
+
+    func testMinimizeCommandFailsInsteadOfGuessingWhenTheReadTimesOut() async {
+        let workspace = Workspace.get(byName: name)
+        let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        window.macosStateReadTimesOutForTest = true
+        let result = await parseCommand("macos-native-minimize").cmdOrDie.run(.defaultEnv.withWindowId(window.windowId), .emptyStdin)
+        assertTrue(result.exitCode.rawValue != 0)
+        assertTrue(result.stderr.joined().contains("didn't answer in time"))
+        assertTrue(window.parent === workspace.rootTilingContainer)
+    }
+
     func testCommandFullscreenRestoresOriginalPosition() async {
         config.enableNormalizationFlattenContainers = true
         let workspace = Workspace.get(byName: name)
