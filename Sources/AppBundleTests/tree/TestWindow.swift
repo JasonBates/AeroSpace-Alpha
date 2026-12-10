@@ -8,6 +8,9 @@ final class TestWindow: Window, CustomStringConvertible {
     override var nativeWindowId: UInt32? { nativeWindowIdForTest }
     var isMacosFullscreenForTest = false
     var isMacosMinimizedForTest = false
+    /// The app doesn't answer when asked whether the window is fullscreen or minimized
+    var macosStateReadTimesOutForTest = false
+    var setNativeMinimizedCallCountForTest = 0
     var onGetAxSize: (@MainActor () -> Void)?
     var onGetAxRect: (@MainActor () -> Void)?
     var onSetAxFrame: (@MainActor () -> Void)?
@@ -75,11 +78,18 @@ final class TestWindow: Window, CustomStringConvertible {
         )
     }
 
+    override func isMacosFullscreenIfAnswered(_ cm: CancellationMode) async throws -> Bool? { macosStateReadTimesOutForTest ? nil : isMacosFullscreenForTest }
+    override func isMacosMinimizedIfAnswered(_ cm: CancellationMode) async throws -> Bool? { macosStateReadTimesOutForTest ? nil : isMacosMinimizedForTest }
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { isMacosMinimizedForTest }
 
     override func setNativeFullscreen(_ value: Bool) {
         isMacosFullscreenForTest = value
+    }
+
+    override func setNativeMinimized(_ value: Bool) {
+        setNativeMinimizedCallCountForTest += 1
+        isMacosMinimizedForTest = value
     }
 
     override var isHiddenInCorner: Bool { isHiddenInCornerForTest }

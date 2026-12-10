@@ -6,6 +6,10 @@ import Common
 /// delay), or may flicker
 ///
 /// The same applies to macos-native-minimize command
+func appDidNotAnswer(_ window: Window) -> String {
+    "'\(window.app.name ?? "The app")' didn't answer in time, so the state of its window is unknown. Nothing was changed. Try again"
+}
+
 struct MacosNativeFullscreenCommand: Command {
     let args: MacosNativeFullscreenCmdArgs
     /*conforms*/ let shouldResetClosedWindowsCache = false
@@ -15,7 +19,11 @@ struct MacosNativeFullscreenCommand: Command {
         guard let window = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
-        guard let prevState = try? await window.isMacosFullscreen(.nonCancellable) else { return .fail(io.err(bugPrompt())) }
+        let answer: Bool?
+        do { answer = try await window.isMacosFullscreenIfAnswered(.nonCancellable) } catch { return .fail(io.err(bugPrompt())) }
+        // A guess of "not fullscreen" would file an already fullscreen window as fullscreen a second time,
+        // with the fullscreen container as the place to return to: the window never comes back to its tile
+        guard let prevState = answer else { return .fail(io.err(appDidNotAnswer(window))) }
         let newState: Bool = switch args.toggle {
             case .on: true
             case .off: false

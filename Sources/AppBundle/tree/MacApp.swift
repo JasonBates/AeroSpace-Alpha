@@ -280,9 +280,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// nil if the count is unknown: the app didn't answer, or one of its windows didn't. Ax.windowsAttr drops
+    /// an element whose window id can't be read, so a busy two-window app could be counted as having one
     func getAxWindowsCount(_ cm: CancellationMode) async throws -> Int? {
         try await thread?.runInLoop(cm) { [axApp] job in
-            axApp.threadGuarded.get(Ax.windowsAttr)?.count
+            var raw: AnyObject?
+            guard unsafe AXUIElementCopyAttributeValue(axApp.threadGuarded, kAXWindowsAttribute as CFString, &raw) == .success,
+                  let elements = raw as? [AXUIElement]
+            else { return nil }
+            return axWindowsCount(windowIdErrors: elements.map { $0.containingNativeWindowIdError() })
         }
     }
 
@@ -362,6 +368,21 @@ final class MacApp: AbstractApp {
     func isMacosNativeMinimized(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
         try await withWindow(windowId, cm) { window, job in
             window.get(Ax.minimizedAttr)
+        }
+    }
+
+    /// nil if the app didn't answer in time. For commands that would otherwise act on a guess
+    func isMacosNativeFullscreenIfAnswered(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
+        try await withWindow(windowId, cm) { window, job in
+            let answer = window.getOrError(Ax.isFullscreenAttr)
+            return axAnsweredFlag(value: answer.value, error: answer.error)
+        }
+    }
+
+    func isMacosNativeMinimizedIfAnswered(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
+        try await withWindow(windowId, cm) { window, job in
+            let answer = window.getOrError(Ax.minimizedAttr)
+            return axAnsweredFlag(value: answer.value, error: answer.error)
         }
     }
 

@@ -331,6 +331,19 @@ private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
 typealias WindowIdAndAxUiElement = (windowId: UInt32, ax: AXUIElement)
 typealias WindowIdAndAxUiElementMock = (windowId: UInt32, ax: AxUiElementMock)
 
+/// An on/off state of a window (fullscreen, minimized) as far as the app answered. nil: the app didn't answer
+/// in time (kAXErrorCannotComplete), so the state is unknown. A window without the attribute is "off".
+func axAnsweredFlag(value: Bool?, error: AXError) -> Bool? {
+    error == .cannotComplete ? nil : (value ?? false)
+}
+
+/// How many windows the app's window list holds, given the result of asking each element for its window id.
+/// Elements that are not windows (Finder's desktop) fail that request and are not counted. nil: an element
+/// didn't answer in time, so it may or may not be a window and the count is unknown.
+func axWindowsCount(windowIdErrors: [AXError]) -> Int? {
+    windowIdErrors.contains(.cannotComplete) ? nil : windowIdErrors.count { $0 == .success }
+}
+
 private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
     guard let any else { return nil }
     let potentialWindow = castToAxUiElementMock(any as AnyObject)

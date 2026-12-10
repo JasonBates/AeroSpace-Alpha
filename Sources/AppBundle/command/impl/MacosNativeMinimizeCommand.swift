@@ -13,8 +13,11 @@ struct MacosNativeMinimizeCommand: Command {
         guard let window = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
-        guard let newState: Bool = try? await !window.isMacosMinimized(.nonCancellable) else { return .fail(io.err(bugPrompt())) }
-        window.asMacWindow().setNativeMinimized(newState)
+        let answer: Bool?
+        do { answer = try await window.isMacosMinimizedIfAnswered(.nonCancellable) } catch { return .fail(io.err(bugPrompt())) }
+        guard let isMinimized = answer else { return .fail(io.err(appDidNotAnswer(window))) }
+        let newState = !isMinimized
+        window.setNativeMinimized(newState)
         if newState { // minimize
             bindToMacosMinimizedContainer(window)
             return .succ

@@ -67,9 +67,14 @@ open class Window: TreeNode, Hashable {
 
     func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { die("Not implemented") }
     func getTitle(_ cm: CancellationMode) async throws -> String { die("Not implemented") }
+    /// nil if the app didn't answer in time. isMacosFullscreen and isMacosMinimized read that as "no", which
+    /// suits the periodic checks that simply run again. A command acts once and must not act on a guess
+    func isMacosFullscreenIfAnswered(_ cm: CancellationMode) async throws -> Bool? { false }
+    func isMacosMinimizedIfAnswered(_ cm: CancellationMode) async throws -> Bool? { false }
     func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { false }
     func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { false } // todo replace with enum MacOsWindowNativeState { normal, fullscreen, invisible }
     func setNativeFullscreen(_ value: Bool) { die("Not implemented") }
+    func setNativeMinimized(_ value: Bool) { die("Not implemented") }
     var isHiddenInCorner: Bool { die("Not implemented") }
     @MainActor func nativeFocus() { die("Not implemented") }
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }

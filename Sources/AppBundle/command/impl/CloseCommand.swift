@@ -12,6 +12,7 @@ struct CloseCommand: Command {
         }
         // todo bug: getAxWindowsCount doesn't count for macos native fullscreen windows
         // Access ax directly. Not cool :(
+        // An unknown count (the app or one of its windows didn't answer) is not "one": only the window is closed
         if await args.quitIfLastWindow.andAsync({ @MainActor @Sendable in (try? await window.macAppUnsafe.getAxWindowsCount(.nonCancellable)) == 1 }) {
             let app = window.macAppUnsafe
             if app.nsApp.terminate() {

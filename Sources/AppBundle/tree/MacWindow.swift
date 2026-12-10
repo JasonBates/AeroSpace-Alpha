@@ -115,7 +115,7 @@ final class MacWindow: Window {
         macApp.setNativeFullscreen(windowId, value)
     }
 
-    func setNativeMinimized(_ value: Bool) {
+    override func setNativeMinimized(_ value: Bool) {
         macApp.setNativeMinimized(windowId, value)
     }
 
@@ -171,6 +171,8 @@ final class MacWindow: Window {
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
+    override func isMacosFullscreenIfAnswered(_ cm: CancellationMode) async throws -> Bool? { try await macApp.isMacosNativeFullscreenIfAnswered(windowId, cm) }
+    override func isMacosMinimizedIfAnswered(_ cm: CancellationMode) async throws -> Bool? { try await macApp.isMacosNativeMinimizedIfAnswered(windowId, cm) }
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == true }
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == true }
 
