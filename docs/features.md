@@ -100,6 +100,12 @@ AeroSpace parks the windows of invisible workspaces in a bottom corner of their 
 
 Parked windows also stop costing GPU time. A parked window keeps a one-point sliver on screen, so macOS reports it as visible and browsers, Electron apps and games keep rendering it at full rate; one Firefox page on a hidden workspace was measured at a third of a core ([discussion #2323](https://github.com/nikitabobko/AeroSpace/discussions/2323)). Alpha covers each parking corner with a one-point opaque strip, so parked windows count as occluded and the apps throttle themselves. `hidden-windows-occlusion-cover = false` turns it off.
 
+## Windows stay put across a restart
+
+AeroSpace keeps its layout in memory, so restarting it (an upgrade, a crash, Quit and reopen) used to file every open window afresh: `on-window-detected` callbacks ran again and windows landed wherever a new window would. Alpha saves the layout to `~/Library/Application Support/bobko.aerospace/layout.json` whenever it changes and applies it once at startup. Each window goes back to its workspace, its place in the tiling tree with its size, or its floating state, and each monitor shows the workspace it showed before.
+
+A window is recognised by its macOS window id and the process that owns it, so this covers windows whose apps kept running. After a reboot or a new login nothing matches and startup behaves as before. `on-window-detected` callbacks do not run for a window that is put back, because it is not a new window. Windows opened while AeroSpace was not running are detected as usual and tiled after the restored ones. Minimized windows are not restored, and a window of a hidden app or in macOS native fullscreen keeps its workspace but not its exact tile. `restore-layout-on-startup = false` turns it off.
+
 ## A native focused-window border
 
 AeroSpace can draw the focused-window highlight itself: a coloured, rounded, click-through border that follows every focus change, move, resize and workspace switch. It started as upstream [PR #2107](https://github.com/nikitabobko/AeroSpace/pull/2107) and was reworked here for speed: the frame comes from the WindowServer rather than an Accessibility round trip, focus changes redraw at once, and while a mouse button is held the border follows the window at 60 Hz, so a dragged or resized window keeps its border. It replaces JankyBorders and needs no extra process. Off by default.

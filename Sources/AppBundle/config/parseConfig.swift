@@ -146,6 +146,7 @@ private let configParser: [String: any ParserProtocol<Config>] = [
     "auto-reload-config": Parser(\.autoReloadConfig, parseBool),
     "automatically-unhide-macos-hidden-apps": Parser(\.automaticallyUnhideMacosHiddenApps, parseBool),
     "hidden-windows-occlusion-cover": Parser(\.hiddenWindowsOcclusionCover, parseBool),
+    "restore-layout-on-startup": Parser(\.restoreLayoutOnStartup, parseBool),
     "focused-window-border": Parser(\.focusedWindowBorder, parseBool),
     "focused-window-border-color": Parser(\.focusedWindowBorderColor, parseString),
     "focused-window-border-width": Parser(\.focusedWindowBorderWidth, parseInt),
