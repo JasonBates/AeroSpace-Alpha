@@ -39,7 +39,7 @@ final class MacWindow: Window {
             isMinimized: { try await macApp.isMacosNativeMinimized(windowId, .cancellable) },
             isFullscreen: { try await macApp.isMacosNativeFullscreen(windowId, .cancellable) },
         ) else {
-            scheduleEnumerationRetry()
+            scheduleEnumerationRetry(.window(windowId))
             return allWindowsMap[windowId]
         }
         let (windowType, minimized, fullscreen) = (reads.windowType, reads.isMinimized, reads.isFullscreen)
@@ -51,7 +51,7 @@ final class MacWindow: Window {
             return existing
         }
         guard isInitialWindowRegistrationCurrent(nativeIdBeforeReads: nativeIdBeforeReads, nativeIdAfterReads: macApp.nativeWindowId(of: windowId)) else {
-            scheduleEnumerationRetry()
+            scheduleEnumerationRetry(.window(windowId))
             return nil
         }
         let snapshot = macApp.launchPlacementSnapshot

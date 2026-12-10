@@ -275,11 +275,11 @@ func popupRevalidation(isWindow: ResOrTimeout<Bool>) -> PopupRevalidation {
             case .promote: break
             case .keep: continue
             case .keepAndRetry:
-                scheduleEnumerationRetry()
+                scheduleEnumerationRetry(.window(popup.windowId))
                 continue
         }
         guard case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) else {
-            scheduleEnumerationRetry()
+            scheduleEnumerationRetry(.window(popup.windowId))
             continue
         }
         if try await !restorePersistedPlacementIfNeeded(newlyDetectedWindow: popup) {
@@ -357,6 +357,6 @@ func exitMacOsNativeUnconventionalState(
         // The window is still where macOS parked it. Keep the reason, so that the next normalization exits again.
         // A window parked in the minimized container keeps the workspace it was minimized from (user data)
         window.layoutReason = .macos(prevParentKind: prevParentKind)
-        scheduleEnumerationRetry()
+        scheduleEnumerationRetry(.window(window.windowId))
     }
 }

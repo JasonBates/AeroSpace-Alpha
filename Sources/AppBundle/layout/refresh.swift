@@ -7,7 +7,9 @@ private(set) var activeRefreshTask: Task<(), any Error>? = nil
 @MainActor
 private var enumerationRetryTask: Task<(), Never>? = nil
 @MainActor
-private var consecutiveEnumerationRetries = 0
+private var enumerationRetryDue: ContinuousClock.Instant? = nil
+@MainActor
+private var enumerationRetryBackoff = RefreshRetryBackoff()
 
 /// Delay before retrying a refresh after an app failed to answer the window enumeration in time:
 /// exponential backoff capped at 30 seconds, so a permanently hung app can't cause a refresh storm
@@ -15,28 +17,51 @@ func enumerationRetryDelaySeconds(attempt: Int) -> Int {
     min(1 << min(attempt, 5), 30)
 }
 
-/// Schedule a delayed complete refresh because some app didn't respond in time to the window enumeration
-/// request, or to another AX read that a decision about a window waits on (AX timeout series, upstream 2a0035f5).
-/// Debounced: at most one pending retry. Upstream PR #2326, issue #1615
-@MainActor
-func scheduleEnumerationRetry() {
-    if enumerationRetryTask != nil { return }
-    let delaySeconds = enumerationRetryDelaySeconds(attempt: consecutiveEnumerationRetries)
-    consecutiveEnumerationRetries += 1
-    enumerationRetryTask = Task.startUnstructured { @MainActor in
-        defer { enumerationRetryTask = nil }
-        try? await Task.sleep(for: .seconds(delaySeconds))
-        if Task.isCancelled { return }
-        scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"))
+/// What a retried refresh waits for. Each cause backs off on its own
+enum RefreshRetryCause: Hashable {
+    /// The app's window list is incomplete
+    case app(pid_t)
+    /// A decision about a known window waits on an AX read
+    case window(OpaqueWindowId)
+    /// A window the app enumerated, not tracked yet: its native tab fingerprint couldn't be read
+    case nativeWindow(pid_t, UInt32)
+}
+
+/// Backoff per cause, so that one window or app that keeps timing out backs off to 30 seconds without making a
+/// new, transient timeout elsewhere wait that long too. A cause no longer seen during a complete refresh
+/// session is resolved, and starts from the short delay again next time
+struct RefreshRetryBackoff {
+    private var attempts: [RefreshRetryCause: Int] = [:]
+    private var seenSinceLastSession: Set<RefreshRetryCause> = []
+
+    /// The delay before the retry for this cause. One attempt per session, however often the cause is seen in it
+    mutating func nextDelaySeconds(for cause: RefreshRetryCause) -> Int {
+        if seenSinceLastSession.insert(cause).inserted { attempts[cause, default: 0] += 1 }
+        return enumerationRetryDelaySeconds(attempt: attempts[cause, default: 1] - 1)
+    }
+
+    mutating func refreshSessionCompleted() {
+        attempts = attempts.filter { seenSinceLastSession.contains($0.key) }
+        seenSinceLastSession = []
     }
 }
 
-/// The backoff restarts only after a session that left nothing to retry. Window registration and
-/// normalization can also schedule a retry after the enumeration was complete; a window that keeps timing out
-/// mustn't make AeroSpace refresh every second
+/// Schedule a delayed complete refresh because some app didn't respond in time to the window enumeration
+/// request, or to another AX read that a decision about a window waits on (AX timeout series, upstream 2a0035f5).
+/// One pending retry, due at the earliest time any cause asks for. Upstream PR #2326, issue #1615
 @MainActor
-private func resetEnumerationRetryBackoffIfNothingPending() {
-    if enumerationRetryTask == nil { consecutiveEnumerationRetries = 0 }
+func scheduleEnumerationRetry(_ cause: RefreshRetryCause) {
+    let due = ContinuousClock.now + .seconds(enumerationRetryBackoff.nextDelaySeconds(for: cause))
+    if let enumerationRetryDue, enumerationRetryDue <= due { return }
+    enumerationRetryTask?.cancel()
+    enumerationRetryDue = due
+    enumerationRetryTask = Task.startUnstructured { @MainActor in
+        try? await Task.sleep(until: due, clock: .continuous)
+        if Task.isCancelled { return } // Replaced by an earlier retry, which owns the state now
+        enumerationRetryTask = nil
+        enumerationRetryDue = nil
+        scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"))
+    }
 }
 
 @MainActor
@@ -83,7 +108,7 @@ func runHeavyCompleteRefreshSession(
     }
     switch res {
         case .success(()):
-            resetEnumerationRetryBackoffIfNothingPending()
+            enumerationRetryBackoff.refreshSessionCompleted()
             savePersistedLayoutIfChanged()
         case .failure(let err as CancellationError): check(assumeCancellable, "Non cancellable refresh session was canceled: \(err) (\(type(of: err)))")
         case .failure(let err): die("Illegal error: \(err)")
@@ -154,8 +179,8 @@ private func refresh() async throws {
     // Garbage collect terminated apps and windows before working with all windows
     let mapping = try await MacApp
         .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-    if mapping.values.contains(where: \.incomplete) {
-        scheduleEnumerationRetry()
+    for (app, result) in mapping where result.incomplete {
+        scheduleEnumerationRetry(.app(app.pid))
     }
 
     for window in MacWindow.allWindows where mapping[window.macApp]?.windows[window.windowId] == nil {

@@ -179,7 +179,7 @@ final class MacApp: AbstractApp {
         // emit window-detected and run callbacks before refresh discovers its existing logical window.
         let result = try await refreshAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         reconcileKnownWindows(result)
-        if result.incomplete { scheduleEnumerationRetry() }
+        if result.incomplete { scheduleEnumerationRetry(.app(pid)) }
         guard let windowId = opaqueWindowId(of: nativeWindowId) else { return .succ(nil) }
         // AXFocusedWindow can report a new tab one refresh before AXWindows. Delay its first
         // registration until it is enumerated, so the next complete refresh can remap it atomically.
