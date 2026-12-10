@@ -32,9 +32,17 @@ final class MacWindow: Window {
             ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
             : globalFocus.workspace
         let windowLevel = try await macApp.getWindowLevel(windowId, .cancellable)
-        let windowType = try await macApp.getAxUiElementWindowType(windowId, windowLevel, .cancellable)
-        let minimized = launchToken == nil ? nil : try await macApp.isMacosNativeMinimized(windowId, .cancellable)
-        let fullscreen = launchToken == nil ? nil : try await macApp.isMacosNativeFullscreen(windowId, .cancellable)
+        // Returning before the synchronous section below also leaves the launch request unclaimed
+        guard case .succ(let reads) = try await readForInitialWindowRegistration(
+            hasLaunchRequest: launchToken != nil,
+            windowType: { try await macApp.getAxUiElementWindowType(windowId, windowLevel, .cancellable) },
+            isMinimized: { try await macApp.isMacosNativeMinimized(windowId, .cancellable) },
+            isFullscreen: { try await macApp.isMacosNativeFullscreen(windowId, .cancellable) },
+        ) else {
+            scheduleEnumerationRetry()
+            return allWindowsMap[windowId]
+        }
+        let (windowType, minimized, fullscreen) = (reads.windowType, reads.isMinimized, reads.isFullscreen)
 
         // Final claim, workspace resolution and tree insertion are one synchronous section.
         // Every AX read above can suspend, expire the token or reconcile a native tab.
@@ -95,11 +103,11 @@ final class MacWindow: Window {
     //     return "Window(\(description))"
     // }
 
-    func isWindowHeuristic(_ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> Bool { // todo cache
+    func isWindowHeuristic(_ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { // todo cache
         try await macApp.isWindowHeuristic(windowId, windowLevel, cm)
     }
 
-    func isDialogHeuristic(_ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> Bool { // todo cache
+    func isDialogHeuristic(_ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { // todo cache
         try await macApp.isDialogHeuristic(windowId, windowLevel, cm)
     }
 
@@ -171,8 +179,8 @@ final class MacWindow: Window {
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
-    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == true }
-    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == true }
+    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == .succ(true) }
+    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == .succ(true) }
 
     @MainActor override func nativeFocus() {
         macApp.nativeFocus(windowId)
@@ -270,6 +278,30 @@ final class MacWindow: Window {
     }
 }
 
+struct InitialWindowRegistrationReads: Equatable {
+    let windowType: AxUiElementWindowType
+    /// Read only when a launch request is pending: the launched window is placed only if it is neither
+    let isMinimized: Bool?
+    let isFullscreen: Bool?
+}
+
+/// The AX reads a new window is filed by, in order, stopping at the first timeout. A timed out read would file
+/// the window for good on a guess: a normal window floated as a dialog (upstream 2a0035f5), or a launched window
+/// left off its launch workspace. On `.timeout` the window is registered on a later refresh, once the app answers
+@MainActor
+func readForInitialWindowRegistration(
+    hasLaunchRequest: Bool,
+    windowType: () async throws -> ResOrTimeout<AxUiElementWindowType>,
+    isMinimized: () async throws -> ResOrTimeout<Bool?>,
+    isFullscreen: () async throws -> ResOrTimeout<Bool?>,
+) async throws -> ResOrTimeout<InitialWindowRegistrationReads> {
+    guard case .succ(let windowType) = try await windowType() else { return .timeout }
+    guard hasLaunchRequest else { return .succ(InitialWindowRegistrationReads(windowType: windowType, isMinimized: nil, isFullscreen: nil)) }
+    guard case .succ(let minimized) = try await isMinimized(),
+          case .succ(let fullscreen) = try await isFullscreen() else { return .timeout }
+    return .succ(InitialWindowRegistrationReads(windowType: windowType, isMinimized: minimized, isFullscreen: fullscreen))
+}
+
 /// AX replies can belong to a native backing window displaced during a tab remap.
 /// A stale logical ID must not be inserted even when no launch request is active.
 func isInitialWindowRegistrationCurrent(nativeIdBeforeReads: UInt32?, nativeIdAfterReads: UInt32?) -> Bool {
@@ -277,23 +309,28 @@ func isInitialWindowRegistrationCurrent(nativeIdBeforeReads: UInt32?, nativeIdAf
 }
 
 extension Window {
+    /// `.timeout` if the window type couldn't be determined. The window is then left where it was
     @MainActor
-    func relayoutWindow(on workspace: Workspace, _ cm: CancellationMode, forceTile: Bool = false) async throws {
-        let data = forceTile
-            ? unbindAndGetBindingDataForNewTilingWindow(workspace, window: self)
+    func relayoutWindow(on workspace: Workspace, _ cm: CancellationMode, forceTile: Bool = false) async throws -> ResOrTimeout<Void> {
+        let data: ResOrTimeout<BindingData> = forceTile
+            ? .succ(unbindAndGetBindingDataForNewTilingWindow(workspace, window: self))
             : try await unbindAndGetBindingDataForNewWindow(self.asMacWindow().windowId, self.asMacWindow().macApp, workspace, window: self, cm)
+        guard let data = data.valueOrNilIfTimeout else { return .timeout }
         bind(to: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
+        return .succ(())
     }
 }
 
 // The function is private because it's unsafe. It leaves the window in unbound state
 @MainActor
-private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ macApp: MacApp, _ workspace: Workspace, window: Window?, _ cm: CancellationMode) async throws -> BindingData {
+private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ macApp: MacApp, _ workspace: Workspace, window: Window?, _ cm: CancellationMode) async throws -> ResOrTimeout<BindingData> {
     let windowLevel = try await macApp.getWindowLevel(windowId, cm)
-    return switch try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm) {
-        case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-        case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-        case .window: unbindAndGetBindingDataForNewTilingWindow(workspace, window: window)
+    return try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm).map { windowType in
+        switch windowType {
+            case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            case .window: unbindAndGetBindingDataForNewTilingWindow(workspace, window: window)
+        }
     }
 }
 

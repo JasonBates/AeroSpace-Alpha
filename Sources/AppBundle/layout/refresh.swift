@@ -15,8 +15,9 @@ func enumerationRetryDelaySeconds(attempt: Int) -> Int {
     min(1 << min(attempt, 5), 30)
 }
 
-/// Schedule a delayed complete refresh because some app didn't respond to the window enumeration
-/// request in time. Debounced: at most one pending retry. Upstream PR #2326, issue #1615
+/// Schedule a delayed complete refresh because some app didn't respond in time to the window enumeration
+/// request, or to another AX read that a decision about a window waits on (AX timeout series, upstream 2a0035f5).
+/// Debounced: at most one pending retry. Upstream PR #2326, issue #1615
 @MainActor
 func scheduleEnumerationRetry() {
     if enumerationRetryTask != nil { return }
@@ -28,6 +29,14 @@ func scheduleEnumerationRetry() {
         if Task.isCancelled { return }
         scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"))
     }
+}
+
+/// The backoff restarts only after a session that left nothing to retry. Window registration and
+/// normalization can also schedule a retry after the enumeration was complete; a window that keeps timing out
+/// mustn't make AeroSpace refresh every second
+@MainActor
+private func resetEnumerationRetryBackoffIfNothingPending() {
+    if enumerationRetryTask == nil { consecutiveEnumerationRetries = 0 }
 }
 
 @MainActor
@@ -73,7 +82,9 @@ func runHeavyCompleteRefreshSession(
         }
     }
     switch res {
-        case .success(()): savePersistedLayoutIfChanged()
+        case .success(()):
+            resetEnumerationRetryBackoffIfNothingPending()
+            savePersistedLayoutIfChanged()
         case .failure(let err as CancellationError): check(assumeCancellable, "Non cancellable refresh session was canceled: \(err) (\(type(of: err)))")
         case .failure(let err): die("Illegal error: \(err)")
     }
@@ -145,8 +156,6 @@ private func refresh() async throws {
         .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     if mapping.values.contains(where: \.incomplete) {
         scheduleEnumerationRetry()
-    } else {
-        consecutiveEnumerationRetries = 0
     }
 
     for window in MacWindow.allWindows where mapping[window.macApp]?.windows[window.windowId] == nil {

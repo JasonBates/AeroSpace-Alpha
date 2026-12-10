@@ -158,13 +158,21 @@ final class MacApp: AbstractApp {
     }
 
     // todo merge together with detectNewWindows
-    func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        let nativeWindowId = try await thread?.runInLoop(cm) { [pid, axApp, windows] job in
-            try axApp.threadGuarded.get(Ax.focusedWindowAttr)
-                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, pid, job) }?
-                .windowId
+    func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
+        let focused = try await thread?.runInLoop(cm) { [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
+            switch axApp.threadGuarded.getResult(Ax.focusedWindowAttr) {
+                case .succ(let focused):
+                    .succ(try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax.cast, pid, job)?.windowId)
+                case .fail: .succ(nil)
+                case .timeout: .timeout
+            }
         }
-        guard let nativeWindowId else { return nil }
+        let nativeWindowId: UInt32
+        switch focused {
+            case .succ(let id?): nativeWindowId = id
+            case .succ(nil), nil: return .succ(nil)
+            case .timeout: return .timeout
+        }
         focusedWindowAwaitingEnumeration = opaqueWindowId(of: nativeWindowId).flatMap { MacWindow.allWindowsMap[$0] } == nil
             ? nativeWindowId : nil
         // Resolve tab swaps before registering the focused native ID. Otherwise a new tab would
@@ -172,14 +180,16 @@ final class MacApp: AbstractApp {
         let result = try await refreshAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         reconcileKnownWindows(result)
         if result.incomplete { scheduleEnumerationRetry() }
-        guard let windowId = opaqueWindowId(of: nativeWindowId) else { return nil }
+        guard let windowId = opaqueWindowId(of: nativeWindowId) else { return .succ(nil) }
         // AXFocusedWindow can report a new tab one refresh before AXWindows. Delay its first
         // registration until it is enumerated, so the next complete refresh can remap it atomically.
         guard shouldRegisterFocusedWindow(lifeStatus: result.windows[windowId], incomplete: result.incomplete) else {
-            return MacWindow.allWindowsMap[windowId]
+            return .succ(MacWindow.allWindowsMap[windowId])
         }
         focusedWindowAwaitingEnumeration = nil
-        return try await MacWindow.getOrRegister(windowId: windowId, macApp: self)
+        // getOrRegister returns nil only when it defers the registration to a later refresh
+        guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { return .timeout }
+        return .succ(window)
     }
 
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
@@ -250,11 +260,11 @@ final class MacApp: AbstractApp {
     func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: CGPoint?, _ size: CGSize?, observedMinimumSize: ObservedMinimumSize, nativeGeometryGeneration: Int) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
-            try disableAnimations(app: axApp.threadGuarded, job) {
+            let sizeWrites = try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
             // Read the size back: an app that refuses to shrink shows its minimum size this way
-            guard let size else { return }
+            guard let size, canLearnMinimumSize(afterSizeWrites: sizeWrites) else { return }
             try job.checkCancellation()
             guard let observed = window.get(Ax.sizeAttr),
                   observedMinimumSize.updated(requested: size, observed: observed) != observedMinimumSize else { return }
@@ -269,7 +279,7 @@ final class MacApp: AbstractApp {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         let semaphore = DispatchSemaphore(value: 0)
         let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
-            try? disableAnimations(app: axApp.threadGuarded, job) {
+            _ = try? disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
             semaphore.signal()
@@ -303,22 +313,22 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func isWindowHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> Bool {
+    func isWindowHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
             window.isWindowHeuristic(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
-        } == true
+        } ?? .succ(false)
     }
 
-    func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> AxUiElementWindowType {
+    func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
             window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
-        } ?? .window
+        } ?? .succ(.window)
     }
 
-    func isDialogHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> Bool {
+    func isDialogHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
         try await withWindow(windowId, cm) { [appId] window, job in
             window.isDialogHeuristic(appId, windowLevel)
-        } == true
+        } ?? .succ(false)
     }
 
     func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) {
@@ -353,16 +363,18 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func isMacosNativeFullscreen(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
+    /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
+    func isMacosNativeFullscreen(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
         try await withWindow(windowId, cm) { window, job in
-            window.get(Ax.isFullscreenAttr)
-        }
+            window.getResult(Ax.isFullscreenAttr).asResOrTimeout
+        } ?? .succ(nil)
     }
 
-    func isMacosNativeMinimized(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
+    /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
+    func isMacosNativeMinimized(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
         try await withWindow(windowId, cm) { window, job in
-            window.get(Ax.minimizedAttr)
-        }
+            window.getResult(Ax.minimizedAttr).asResOrTimeout
+        } ?? .succ(nil)
     }
 
     @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
@@ -801,14 +813,18 @@ private func getAxRect(window: AXUIElement, job: RunLoopJob) throws -> Rect? {
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
 }
 
-private func setFrame(_ window: AXUIElement, _ topLeft: CGPoint?, _ size: CGSize?, _ job: RunLoopJob) throws {
+/// Returns the results of the size writes
+@discardableResult
+private func setFrame(_ window: AXUIElement, _ topLeft: CGPoint?, _ size: CGSize?, _ job: RunLoopJob) throws -> [AxResult<Void>] {
+    var sizeWrites: [AxResult<Void>] = []
     // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
     //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
-    if let size { window.set(Ax.sizeAttr, size) }
+    if let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
     try job.checkCancellation()
-    if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return }
+    if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return sizeWrites }
     try job.checkCancellation()
-    if let size { window.set(Ax.sizeAttr, size) }
+    if let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
+    return sizeWrites
 }
 
 // Some undocumented magic

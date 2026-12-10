@@ -21,6 +21,13 @@ struct ObservedMinimumSize: Equatable, Sendable {
     }
 }
 
+/// A size write that timed out may still be applied by the app later, so the old size read back now would
+/// look like a refusal and teach a minimum the app doesn't have (AX timeout series, upstream 2a0035f5).
+/// A write the app refused outright is an answer: its size read back is what the app accepts
+func canLearnMinimumSize(afterSizeWrites writes: [AxResult<Void>]) -> Bool {
+    !writes.contains { if case .timeout = $0 { true } else { false } }
+}
+
 /// Sub-point differences are rounding by the app or the window server, not a refusal.
 private let observedMinimumTolerance: CGFloat = 1
 

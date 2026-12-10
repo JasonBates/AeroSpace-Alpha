@@ -353,11 +353,20 @@ extension AXUIElement: AxUiElementMock {
     }
 
     @discardableResult func set<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> Bool {
-        if serverArgs.isReadOnly { return false }
+        if case .succ = setResult(attr, value) { true } else { false }
+    }
+
+    /// Like ``set(_:_:)``, but tells a write the app didn't answer in time (`.timeout`) apart from a refused one.
+    /// A timed out write may still be applied by the app later
+    func setResult<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> AxResult<Void> {
+        if serverArgs.isReadOnly { return .fail }
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
-        guard let value = attr.setter(value) else { return false }
-        return AXUIElementSetAttributeValue(self, attr.key as CFString, value) == .success
+        guard let value = attr.setter(value) else { return .fail }
+        return switch AXUIElementSetAttributeValue(self, attr.key as CFString, value) {
+            case .success: .succ(())
+            case let error: .init(error)
+        }
     }
 
     func containingNativeWindowId() -> AxResult<CGWindowID> {
@@ -395,7 +404,64 @@ enum AxResult<T> {
             case .fail, .timeout: nil
         }
     }
+
+    /// A missing attribute is an answer (nil). Only a timeout is left undecided
+    var asResOrTimeout: ResOrTimeout<T?> {
+        switch self {
+            case .succ(let value): .succ(value)
+            case .fail: .succ(nil)
+            case .timeout: .timeout
+        }
+    }
 }
+
+/// An answer, or "the app didn't answer in time, decide later". Ported from upstream ee3ef3f2 and 2a0035f5
+enum ResOrTimeout<T> {
+    case succ(T)
+    case timeout
+
+    var valueOrNilIfTimeout: T? {
+        switch self {
+            case .succ(let value): value
+            case .timeout: nil
+        }
+    }
+}
+
+extension ResOrTimeout {
+    func map<R>(_ transform: (T) -> R) -> ResOrTimeout<R> {
+        switch self {
+            case .succ(let value): .succ(transform(value))
+            case .timeout: .timeout
+        }
+    }
+
+    func flatMap<R>(_ transform: (T) -> ResOrTimeout<R>) -> ResOrTimeout<R> {
+        switch self {
+            case .succ(let value): transform(value)
+            case .timeout: .timeout
+        }
+    }
+}
+
+extension ResOrTimeout<Bool> {
+    func or(_ other: () -> ResOrTimeout<Bool>) -> ResOrTimeout<Bool> {
+        switch self {
+            case .succ(true), .timeout: self
+            case .succ(false): other()
+        }
+    }
+
+    func and(_ other: () -> ResOrTimeout<Bool>) -> ResOrTimeout<Bool> {
+        switch self {
+            case .succ(false), .timeout: self
+            case .succ(true): other()
+        }
+    }
+}
+
+extension ResOrTimeout: Sendable where T: Sendable {}
+extension ResOrTimeout: Equatable where T: Equatable {}
 
 extension AXObserver {
     static func new(_ pid: pid_t, _ handler: AXObserverCallback) -> AXObserver? {

@@ -185,6 +185,34 @@ final class PersistedLayoutTest: XCTestCase {
         assertTrue(start.distance(to: .now) < 2)
     }
 
+    /// AX timeout series (upstream 2a0035f5): a window whose type read timed out during the startup refresh is
+    /// registered by a later refresh, after the one-shot startup restore. It still goes back to its workspace
+    func testWindowRegisteredAfterTheStartupRestoreStillGoesBack() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "aerospace-layout-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "layout.json")
+        let a = Workspace.get(byName: "a")
+        let b = Workspace.get(byName: "b")
+        let tiled = window(1, a.rootTilingContainer)
+        let floating = window(2, b.floatingWindowsContainer)
+        _ = await restorePersistedLayoutAtStartup()
+        savePersistedLayoutIfChanged(to: url)
+
+        // Restart. Both windows time out during the startup refresh, so the startup pass finds neither
+        resetPersistedLayoutStateForTests()
+        loadPersistedLayout(from: url)
+        assertFalse(await restorePersistedLayoutAtStartup())
+
+        // The retry registers them on the focused workspace, as new windows
+        let focused = Workspace.get(byName: "focused")
+        scatter([tiled, floating], onto: focused)
+        assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: tiled)) // Skips on-window-detected
+        assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: floating))
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+        assertEquals(b.floatingWindows.map(\.windowId), [floating.windowId])
+        assertEquals(focused.rootTilingContainer.allLeafWindowsRecursive.count, 0)
+    }
+
     func testLateWindowGoesBackToItsWorkspaceOnce() async throws {
         let a = Workspace.get(byName: "a")
         let late = window(1, a.floatingWindowsContainer)
