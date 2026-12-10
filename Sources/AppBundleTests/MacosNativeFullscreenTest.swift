@@ -34,6 +34,73 @@ final class MacosNativeFullscreenTest: XCTestCase {
         assertEquals(root.layoutDescription, .v_accordion([.window(1), .window(2), .window(3)]))
     }
 
+    /// AX timeout series: a timed out read is not "left fullscreen". The window stays parked with its restore point
+    func testTimedOutReadDoesNotTakeAWindowOutOfFullscreen() async throws {
+        let workspace = Workspace.get(byName: name)
+        let root = workspace.rootTilingContainer
+        TestWindow.new(id: 1, parent: root, adaptiveWeight: 100)
+        let fullscreen = TestWindow.new(id: 2, parent: root, adaptiveWeight: 200)
+        TestWindow.new(id: 3, parent: root, adaptiveWeight: 300)
+        fullscreen.isMacosFullscreenForTest = true
+        try await normalizeLayoutReason()
+        assertTrue(fullscreen.parent === workspace.macOsNativeFullscreenWindowsContainer)
+
+        fullscreen.macosStateReadTimesOutForTest = true // macOS still has it fullscreen; the app is slow to say so
+        enumerationRetryRequestsForTests = []
+        try await normalizeLayoutReason()
+        assertEquals(enumerationRetryRequestsForTests, [.window(fullscreen.windowId)])
+        assertTrue(fullscreen.parent === workspace.macOsNativeFullscreenWindowsContainer)
+        assertEquals(fullscreen.layoutReason, .macos(prevParentKind: .tilingContainer))
+        assertEquals(root.layoutDescription, .h_tiles([.window(1), .window(3)]))
+
+        // The next definite answers are handled as usual, and the restore point is still there
+        fullscreen.macosStateReadTimesOutForTest = false
+        try await normalizeLayoutReason()
+        assertTrue(fullscreen.parent === workspace.macOsNativeFullscreenWindowsContainer)
+        fullscreen.isMacosFullscreenForTest = false
+        try await normalizeLayoutReason()
+        assertEquals(root.layoutDescription, .h_tiles([.window(1), .window(2), .window(3)]))
+        assertEquals(fullscreen.getWeight(.h), 200)
+        assertEquals(fullscreen.layoutReason, .standard)
+    }
+
+    /// AX timeout series: a timed out read is not "unminimized". The window keeps the workspace it was minimized from
+    func testTimedOutReadDoesNotUnminimizeAWindow() async throws {
+        let home = Workspace.get(byName: name)
+        TestWindow.new(id: 1, parent: home.rootTilingContainer)
+        let minimized = TestWindow.new(id: 2, parent: home.rootTilingContainer)
+        minimized.isMacosMinimizedForTest = true
+        try await normalizeLayoutReason()
+        assertTrue(minimized.parent === macosMinimizedWindowsContainer)
+
+        let elsewhere = Workspace.get(byName: "elsewhere")
+        assertTrue(elsewhere.focusWorkspace()) // The home workspace is no longer shown
+        minimized.macosStateReadTimesOutForTest = true
+        enumerationRetryRequestsForTests = []
+        try await normalizeLayoutReason()
+        assertEquals(enumerationRetryRequestsForTests, [.window(minimized.windowId)])
+        assertTrue(minimized.parent === macosMinimizedWindowsContainer)
+        assertEquals(minimized.layoutReason, .macos(prevParentKind: .tilingContainer))
+
+        // Restored from the Dock while its home workspace is hidden: it goes to the workspace on the same monitor
+        minimized.macosStateReadTimesOutForTest = false
+        minimized.isMacosMinimizedForTest = false
+        try await normalizeLayoutReason()
+        assertTrue(minimized.nodeWorkspace === elsewhere)
+        assertEquals(minimized.layoutReason, .standard)
+    }
+
+    /// Nor does a timed out read put a window into fullscreen or the minimized container
+    func testTimedOutReadDoesNotParkAWindow() async throws {
+        let workspace = Workspace.get(byName: name)
+        let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        window.isMacosFullscreenForTest = true
+        window.macosStateReadTimesOutForTest = true
+        try await normalizeLayoutReason()
+        assertTrue(window.parent === workspace.rootTilingContainer)
+        assertEquals(window.layoutReason, .standard)
+    }
+
     func testDetectedFullscreenRestoresTilePositionAndWeights() async throws {
         let workspace = Workspace.get(byName: name)
         let root = workspace.rootTilingContainer

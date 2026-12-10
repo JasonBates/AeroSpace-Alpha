@@ -89,7 +89,7 @@ final class AxTimeoutTest: XCTestCase {
     func testFocusedElementWhoseWindowIdTimedOutIsNotNoFocusedWindow() {
         assertEquals(decodeAxWindow("a", windowId: { _ in .succ(7) }).valueOrNilIfTimeout??.windowId, 7)
         XCTAssertTrue(decodeAxWindow("desktop", windowId: { _ in .fail }).valueOrNilIfTimeout.map { $0 == nil } == true)
-        XCTAssertNil(decodeAxWindow("slow", windowId: { _ in .timeout }).valueOrNilIfTimeout)
+        XCTAssertTrue(decodeAxWindow("slow", windowId: { _ in .timeout }).valueOrNilIfTimeout == nil)
     }
 
     func testTimeoutOfTheDecoderIsATimeoutOfTheRead() {

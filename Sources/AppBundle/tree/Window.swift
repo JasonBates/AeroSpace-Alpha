@@ -69,6 +69,10 @@ open class Window: TreeNode, Hashable {
     func getTitle(_ cm: CancellationMode) async throws -> String { die("Not implemented") }
     func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { false }
     func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { false } // todo replace with enum MacOsWindowNativeState { normal, fullscreen, invisible }
+    /// Like isMacosFullscreen, which reads a timeout as false, but tells the timeout apart
+    func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { .succ(try await isMacosFullscreen(cm)) }
+    /// Like isMacosMinimized, which reads a timeout as false, but tells the timeout apart
+    func isMacosMinimizedOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { .succ(try await isMacosMinimized(cm)) }
     func setNativeFullscreen(_ value: Bool) { die("Not implemented") }
     var isHiddenInCorner: Bool { die("Not implemented") }
     @MainActor func nativeFocus() { die("Not implemented") }

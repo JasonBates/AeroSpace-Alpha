@@ -8,6 +8,8 @@ final class TestWindow: Window, CustomStringConvertible {
     override var nativeWindowId: UInt32? { nativeWindowIdForTest }
     var isMacosFullscreenForTest = false
     var isMacosMinimizedForTest = false
+    /// The app doesn't answer the fullscreen and minimized reads in time
+    var macosStateReadTimesOutForTest = false
     var onGetAxSize: (@MainActor () -> Void)?
     var onGetAxRect: (@MainActor () -> Void)?
     var onSetAxFrame: (@MainActor () -> Void)?
@@ -75,8 +77,15 @@ final class TestWindow: Window, CustomStringConvertible {
         )
     }
 
-    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
-    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { isMacosMinimizedForTest }
+    // Like MacWindow, the Bool readers take a timeout for false
+    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest && !macosStateReadTimesOutForTest }
+    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { isMacosMinimizedForTest && !macosStateReadTimesOutForTest }
+    override func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
+        macosStateReadTimesOutForTest ? .timeout : .succ(isMacosFullscreenForTest)
+    }
+    override func isMacosMinimizedOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
+        macosStateReadTimesOutForTest ? .timeout : .succ(isMacosMinimizedForTest)
+    }
 
     override func setNativeFullscreen(_ value: Bool) {
         isMacosFullscreenForTest = value

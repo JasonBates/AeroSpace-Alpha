@@ -10,6 +10,9 @@ private var enumerationRetryTask: Task<(), Never>? = nil
 private var enumerationRetryDue: ContinuousClock.Instant? = nil
 @MainActor
 private var enumerationRetryBackoff = RefreshRetryBackoff()
+/// Unit tests don't start retries: one would run a refresh session against the real desktop in a later test
+@MainActor
+var enumerationRetryRequestsForTests: [RefreshRetryCause] = []
 
 /// Delay before retrying a refresh after an app failed to answer the window enumeration in time:
 /// exponential backoff capped at 30 seconds, so a permanently hung app can't cause a refresh storm
@@ -51,6 +54,10 @@ struct RefreshRetryBackoff {
 /// One pending retry, due at the earliest time any cause asks for. Upstream PR #2326, issue #1615
 @MainActor
 func scheduleEnumerationRetry(_ cause: RefreshRetryCause) {
+    if isUnitTest {
+        enumerationRetryRequestsForTests.append(cause)
+        return
+    }
     let due = ContinuousClock.now + .seconds(enumerationRetryBackoff.nextDelaySeconds(for: cause))
     if let enumerationRetryDue, enumerationRetryDue <= due { return }
     enumerationRetryTask?.cancel()

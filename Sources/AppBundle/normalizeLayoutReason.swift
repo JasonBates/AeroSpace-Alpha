@@ -290,8 +290,14 @@ func popupRevalidation(isWindow: ResOrTimeout<Bool>) -> PopupRevalidation {
 
 @MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
     for window in windows where window.lifeStatus == .alive {
-        let isMacosFullscreen = try await window.isMacosFullscreen(.cancellable)
-        let isMacosMinimized = try await (!isMacosFullscreen).andAsync { @MainActor @Sendable in try await window.isMacosMinimized(.cancellable) }
+        // A timed out read decides nothing this pass. Read as "no", it would take a window that macOS still has in
+        // native fullscreen or minimized out of its container: the fullscreen restore point would be spent, and a
+        // window minimized again would lose the workspace it came from
+        guard case .succ(let state) = try await readMacosNativeState(window) else {
+            scheduleEnumerationRetry(.window(window.windowId))
+            continue
+        }
+        let (isMacosFullscreen, isMacosMinimized) = (state.isFullscreen, state.isMinimized)
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
             !config.automaticallyUnhideMacosHiddenApps && window.macAppUnsafe.nsApp.isHidden
         switch window.layoutReason {
@@ -314,6 +320,12 @@ func popupRevalidation(isWindow: ResOrTimeout<Bool>) -> PopupRevalidation {
                 }
         }
     }
+}
+
+@MainActor private func readMacosNativeState(_ window: Window) async throws -> ResOrTimeout<(isFullscreen: Bool, isMinimized: Bool)> {
+    guard case .succ(let isFullscreen) = try await window.isMacosFullscreenOrTimeout(.cancellable) else { return .timeout }
+    if isFullscreen { return .succ((isFullscreen: true, isMinimized: false)) }
+    return try await window.isMacosMinimizedOrTimeout(.cancellable).map { (isFullscreen: false, isMinimized: $0) }
 }
 
 @MainActor
