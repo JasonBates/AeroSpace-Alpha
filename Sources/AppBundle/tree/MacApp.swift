@@ -435,17 +435,19 @@ final class MacApp: AbstractApp {
                 }
                 var unresponsive = if case .timeout = axWindowsResult { true } else { false }
                 var windowServerWindowIds: Set<UInt32>?
+                var isWindowServerQueried = false
                 if frontmostAppBundleId != lockScreenAppBundleId {
                     tracked = try tracked.filter { entry in
                         try job.checkCancellation()
                         return isTrackedWindowAlive(
                             isAppUnresponsive: &unresponsive,
-                            containingWindowIdError: { entry.value.ax.containingNativeWindowIdError() },
+                            containingWindowId: { entry.value.ax.containingNativeWindowId() },
                             windowStillExists: {
-                                if windowServerWindowIds == nil {
+                                if !isWindowServerQueried {
                                     windowServerWindowIds = getWindowServerWindowIds(ownerPid: pid)
+                                    isWindowServerQueried = true
                                 }
-                                return windowServerWindowIds?.contains(entry.key) == true
+                                return windowServerWindowIds?.contains(entry.key)
                             },
                         )
                     }
@@ -757,30 +759,35 @@ func retainedWindowLifeStatus(previously: WindowLifeStatus?, isEnumerated: Bool,
 /// Decides whether a tracked window is still alive during a refresh.
 ///
 /// `_AXUIElementGetWindow` failing used to mean
-/// "closed", but an app that hangs or is too busy to respond fails it with `.cannotComplete` once the AX
+/// "closed", but an app that hangs or is too busy to respond fails it with a timeout once the AX
 /// messaging timeout expires, and its windows were garbage collected
-/// (https://github.com/nikitabobko/AeroSpace/issues/1216, upstream PR #2317). On `.cannotComplete`, ask
+/// (https://github.com/nikitabobko/AeroSpace/issues/1216, upstream PR #2317). On a timeout, ask
 /// the WindowServer whether the window still exists instead, and once the app timed out, skip AX for the
 /// rest of the refresh. The caller supplies a lazily captured, per-app WindowServer snapshot so off-screen
 /// windows remain alive without making one WindowServer request per tracked window.
+///
+/// Only a definite answer closes a window: a failed AX read, or a WindowServer that lists the app's windows
+/// without this one. When the WindowServer can't answer either (`windowStillExists` returns nil), the window
+/// is kept, as upstream 2/n (ee3ef3f2) keeps every window whose AX read timed out.
 func isTrackedWindowAlive(
     isAppUnresponsive: inout Bool,
-    containingWindowIdError: () -> AXError,
-    windowStillExists: () -> Bool,
+    containingWindowId: () -> AxResult<CGWindowID>,
+    windowStillExists: () -> Bool?,
 ) -> Bool {
-    if isAppUnresponsive { return windowStillExists() }
-    switch containingWindowIdError() {
-        case .success: return true
+    if isAppUnresponsive { return windowStillExists() ?? true }
+    switch containingWindowId() {
+        case .succ: return true
         // the app hangs or is too busy to respond. Don't mistake it for a closed window
-        case .cannotComplete:
+        case .timeout:
             isAppUnresponsive = true
-            return windowStillExists()
-        default: return false
+            return windowStillExists() ?? true
+        case .fail: return false
     }
 }
 
-private func getWindowServerWindowIds(ownerPid: pid_t) -> Set<UInt32> {
-    let infos = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+/// nil if the WindowServer can't be asked: then nothing is known about the app's windows
+private func getWindowServerWindowIds(ownerPid: pid_t) -> Set<UInt32>? {
+    guard let infos = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return nil }
     return Set(infos.compactMap { info in
         guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == ownerPid else { return nil }
         return (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value
