@@ -161,7 +161,7 @@ The [full list](docs/upstream-fixes.md) links every pull request and says where 
 
 ## Releases
 
-The current release is v1.2, which added six upstream fixes. Release notes: [1.2](docs/releases/1.2.md), [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). The [build notes](docs/personal-build.md) say how to build `main` yourself.
+The current release is v1.3, which keeps the layout across a restart of AeroSpace and fixes minimizing and restoring windows on several monitors. Release notes: [1.3](docs/releases/1.3.md), [1.2](docs/releases/1.2.md), [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). The [build notes](docs/personal-build.md) say how to build `main` yourself.
 
 ## Things to know
 

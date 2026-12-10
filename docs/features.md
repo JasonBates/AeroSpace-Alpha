@@ -55,6 +55,8 @@ With "Displays have separate Spaces" on and an app open on two monitors, stock A
 
 Tested daily on three side-by-side monitors and a laptop.
 
+Minimizing and restoring follow the monitor too ([#1](https://github.com/JasonBates/AeroSpace-Alpha/pull/1), [#2](https://github.com/JasonBates/AeroSpace-Alpha/pull/2), by Ka Ho Tam). A window minimized on a monitor other than the focused one stays minimized: AeroSpace no longer takes a click on a window or the Dock for a click on that monitor's empty desktop. A window restored from the Dock returns to the workspace it was minimized from, or to the workspace now shown on that monitor, and takes the focus.
+
 ## Focus Mode
 
 Press **Option+Return** in the starter config to centre the focused window and
