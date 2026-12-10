@@ -436,7 +436,7 @@ final class MacApp: AbstractApp {
         }
         let previousStatuses = lifeStatusesOfLastRefresh
         let snapshot = try await thread
-            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint]) in
+            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
                 var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                 let axWindowsResult = axApp.threadGuarded.getResult(requireCompleteEnumeration ? Ax.launchBaselineWindowsAttr : Ax.windowsAttr)
                 let axWindows = axWindowsResult.valueOrNil
@@ -465,15 +465,11 @@ final class MacApp: AbstractApp {
                     }
                 }
                 let liveWindowIds = Set((axWindows ?? []).map(\.windowId))
+                var fingerprintPending: Set<UInt32> = []
                 if !unresponsive {
-                    for (id, window) in axWindows ?? [] {
+                    fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
                         try job.checkCancellation()
-                        // The window is tracked by the retry. Until then the enumeration is incomplete: no closure,
-                        // no native tab swap is concluded from it
-                        if case .timeout = try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job) {
-                            unresponsive = true
-                            break
-                        }
+                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job).map { _ in () }
                     }
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
@@ -491,16 +487,18 @@ final class MacApp: AbstractApp {
                         incomplete: unresponsive,
                     )
                 }
-                return (statuses, unresponsive, tracked.mapValues(\.fingerprint))
+                return (statuses, unresponsive, tracked.mapValues(\.fingerprint), fingerprintPending)
             }
         var aliveOrInvisible = snapshot.0
         let incomplete = snapshot.1
+        let fingerprintPending = snapshot.3
         bgTabsScheduledForPrune = []
         windowsCount = aliveOrInvisible.count
+        for id in fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
 
         // An incomplete snapshot cannot prove a transition. Keep the last complete observation
         // so a successful retry can still recognise a native tab change.
-        if !incomplete {
+        if canConcludeNativeTabSwap(incomplete: incomplete, hasFingerprintPendingWindows: !fingerprintPending.isEmpty) {
             nonidempotentNativeTabSwapHeuristic(&aliveOrInvisible, snapshot.2)
         }
         var result: [OpaqueWindowId: WindowLifeStatus] = [:]
@@ -737,6 +735,27 @@ extension [UInt32: AxWindow] {
         if case .succ(let window?) = window { self[id] = window }
         return window
     }
+}
+
+/// Tracks the enumerated windows that aren't tracked yet. A window whose native tab fingerprint couldn't be read
+/// in time is skipped and returned: only that window waits for the retry (upstream ee90359d), the app's other
+/// windows are tracked, and the app's refresh stays complete
+func registerEnumeratedWindows<Element>(
+    _ enumerated: [(windowId: UInt32, ax: Element)],
+    register: (UInt32, Element) throws -> ResOrTimeout<Void>,
+) rethrows -> Set<UInt32> {
+    var fingerprintPending: Set<UInt32> = []
+    for (id, ax) in enumerated {
+        if case .timeout = try register(id, ax) { fingerprintPending.insert(id) }
+    }
+    return fingerprintPending
+}
+
+/// A native tab swap is concluded by comparing a refresh with the last one it was allowed to look at. A refresh
+/// that left out windows (an incomplete window list, or a window whose fingerprint timed out, which may be the new
+/// tab) can't prove a swap, and moving the comparison past it would miss the swap for good
+func canConcludeNativeTabSwap(incomplete: Bool, hasFingerprintPendingWindows: Bool) -> Bool {
+    !incomplete && !hasFingerprintPendingWindows
 }
 
 /// A tab swap replaces one still-existing, now-invisible native window with one newly visible
