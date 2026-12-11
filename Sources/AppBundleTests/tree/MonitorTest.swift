@@ -152,6 +152,7 @@ final class MonitorTest: XCTestCase {
     }
 
     func testUnminimizeAfterItsWorkspaceWasCollectedReturnsToItsMonitor() async throws {
+        config.automaticallyUnhideMacosHiddenApps = true
         let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080))
         let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080))
         setMonitorInfosForTests([left, right])
