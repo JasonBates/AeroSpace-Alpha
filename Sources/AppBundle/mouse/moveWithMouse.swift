@@ -75,6 +75,30 @@ extension Window {
             }
         }
     }
+
+    /// Binds the window to the visible workspace of the monitor macOS shows it on. For windows macOS moved by
+    /// itself, e.g. a tab dragged out of its window or into another one (WindowsChangedByPress)
+    @MainActor
+    func bindToMonitorWhereShown() async throws {
+        guard let parent, parent is TilingContainer || parent is FloatingWindowsContainer, let workspace = nodeWorkspace else { return }
+        let generation = nativeGeometryGeneration
+        guard let center = try await getCenter(.cancellable) else { return }
+        guard nativeGeometryGeneration == generation, self.parent === parent, nodeWorkspace === workspace else { return }
+        // Windows of hidden workspaces are parked in a corner, with their centre off every screen
+        guard globalUnsortedMonitorInfos.contains(where: { $0.rect.contains(center) }) else { return }
+        let targetWorkspace = center.monitorApproximation.visibleWorkspace
+        guard targetWorkspace != workspace else { return }
+        let wasFocused = globalFocus.windowOrNil === self
+        FullscreenMovement.arrive(in: targetWorkspace) {
+            if parent is FloatingWindowsContainer {
+                bindAsFloatingWindow(to: targetWorkspace)
+            } else {
+                bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            }
+            return true
+        }
+        if wasFocused { _ = focusWindow() }
+    }
 }
 
 @MainActor

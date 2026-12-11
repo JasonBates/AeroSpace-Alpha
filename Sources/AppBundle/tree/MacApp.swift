@@ -331,6 +331,7 @@ final class MacApp: AbstractApp {
                     fingerprints: tracked.mapValues(\.fingerprint),
                     fingerprintPending: fingerprintPending,
                     isMouseButtonDown: isMouseButtonDown,
+                    enumerated: observation.read == .complete ? liveWindowIds : nil,
                 )
             }
         windowsCount = snapshot.statuses.count
@@ -341,10 +342,44 @@ final class MacApp: AbstractApp {
             // is deferred. Taking it as the tab baseline after a release would hide the old tab without a remap, and
             // the replacement would be registered as a new window on the focused workspace, possibly on another monitor
             nativeTabs: experimentalNativeTabs, mouseDown: snapshot.isMouseButtonDown || isLeftMouseButtonDown, locked: locked,
+            recentClick: hadRecentLeftClick,
             pendingWrites: setFrameJobs.keys, cancelFrameWrite: cancelFrameWrite,
         )
         launchPlacementSnapshot = snapshotResult
+        try await placeWindowsChangedByPress(snapshot)
         return snapshotResult
+    }
+
+    private var windowsChangedByPress = WindowsChangedByPress()
+    /// Windows a press made macOS show, show again or create (see WindowsChangedByPress), until handled
+    private var nativeIdsToPlaceWhereShown: Set<UInt32> = []
+
+    /// A new window that a press created, e.g. a tab dragged out of its window, goes where macOS shows it
+    @MainActor func shouldPlaceWhereShown(_ windowId: OpaqueWindowId) -> Bool {
+        nativeWindowId(of: windowId).map { nativeIdsToPlaceWhereShown.contains($0) } == true
+    }
+
+    /// Dragging a tab out of a window or into another one makes macOS move windows itself, possibly to another
+    /// monitor. Put them where macOS shows them, or the next layout pulls them back. Runs after the native tab
+    /// reconciliation, which may have given a shown tab the logical window of the tab it replaced
+    @MainActor private func placeWindowsChangedByPress(_ snapshot: NativeWindowIdentity.Snapshot) async throws {
+        guard let enumerated = snapshot.enumerated else { return }
+        let changed = windowsChangedByPress.observe(
+            enumerated: enumerated,
+            isMouseButtonDown: snapshot.isMouseButtonDown,
+            hadRecentClick: hadRecentLeftClick,
+        )
+        // Kept until handled: the burst of events after a release cancels refreshes, and a new window (a torn-off
+        // tab) is often registered by a later refresh than the one that saw it appear
+        nativeIdsToPlaceWhereShown.formUnion(changed)
+        nativeIdsToPlaceWhereShown.formIntersection(enumerated)
+        if snapshot.isMouseButtonDown { return }
+        for nativeId in nativeIdsToPlaceWhereShown {
+            // Not registered yet: InitialWindowRegistration places it (shouldPlaceWhereShown)
+            guard let windowId = opaqueWindowId(of: nativeId), let window = MacWindow.allWindowsMap[windowId] else { continue }
+            try await window.bindToMonitorWhereShown()
+            nativeIdsToPlaceWhereShown.remove(nativeId)
+        }
     }
 
     /// Reuse the upstream enumeration and native-tab reconciliation; never infer logical IDs here.
