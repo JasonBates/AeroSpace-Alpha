@@ -18,6 +18,8 @@ final class NativeWindowIdentity {
         let read: WindowListRead
         let fingerprints: [UInt32: AxNativeTabGroupFingerprint]
         let fingerprintPending: Set<UInt32>
+        /// The left button as sampled before the windows were enumerated
+        var isMouseButtonDown = false
     }
 
     private var mapping = BiDictionary<OpaqueWindowId, UInt32>()

@@ -50,6 +50,7 @@ enum WindowListRead {
         previous: [UInt32: WindowLifeStatus],
         unresponsive: Bool,
         locked: Bool,
+        isMouseButtonDown: Bool = false,
     ) -> (statuses: [UInt32: WindowLifeStatus], read: WindowListRead) {
         let read: WindowListRead = if unresponsive {
             .timedOut
@@ -59,7 +60,14 @@ enum WindowListRead {
             .complete
         }
         let statuses = tracked.associate { id in
-            retainedWindowLifeStatus(previously: previous[id], isEnumerated: enumerated?.contains(id) == true, incomplete: read != .complete)
+            retainedWindowLifeStatus(
+                previously: previous[id],
+                isEnumerated: enumerated?.contains(id) == true,
+                // While the button is down, the window that replaces a clicked native tab is not registered yet.
+                // Hiding the old tab now would give its focus and tiling slot to another window before the swap
+                // can be recognised on mouse-up
+                incomplete: read != .complete || isMouseButtonDown,
+            )
         }
         return (statuses, read)
     }

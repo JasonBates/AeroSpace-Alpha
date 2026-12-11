@@ -79,6 +79,32 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertNil(nativeTabRemapCandidate(previous: [100: .alive], current: [100: .invisible, 200: .alive], isMouseButtonDown: true))
     }
 
+    /// Clicking a tab: the refresh enumerates while the button is down (the replacement 200 is not
+    /// registered yet), and the button is released before that refresh reaches the main actor. That
+    /// snapshot must not become the baseline, or the mouse-up refresh sees no transition, the old tab
+    /// stays hidden and 200 is registered as a new window on the focused workspace.
+    func testTabClickReleasedDuringEnumerationStillRemapsOnMouseUp() {
+        var state = WindowEnumerationState()
+        func record(_ observed: [UInt32: WindowLifeStatus], mouseDown: Bool) -> (background: UInt32, frontmost: UInt32)? {
+            var statuses = observed
+            return state.record(
+                &statuses, pendingAtStart: nil, incomplete: false, fingerprintPending: [], nativeTabs: true, mouseDown: mouseDown,
+            ) { _, _ in true }
+        }
+        XCTAssertNil(record([100: .alive], mouseDown: false))
+        // Old tab is kept alive while the button is down, so focus and its tiling slot stay put
+        let duringClick = WindowListRead.observe(
+            tracked: [100] as [UInt32], enumerated: [], previous: [100: .alive], unresponsive: false, locked: false, isMouseButtonDown: true,
+        )
+        assertEquals(duringClick.statuses, [100: .alive])
+        // Enumerated with the button down and reconciled after the release: it is still a button-down snapshot
+        XCTAssertNil(record(duringClick.statuses, mouseDown: true))
+
+        let candidate = record([100: .invisible, 200: .alive], mouseDown: false)
+        assertEquals(candidate?.background, 100)
+        assertEquals(candidate?.frontmost, 200)
+    }
+
     func testTabRemapNeedsNoCancellableRectFetch() {
         let window = TestWindow.new(id: 1, parent: Workspace.get(byName: name).rootTilingContainer)
         window.onGetAxRect = { XCTFail("A logical remap must not fetch AX geometry or splice nodes") }

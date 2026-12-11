@@ -269,6 +269,9 @@ final class MacApp: AbstractApp {
         let prior = windowIdentity.beforeRead
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp] job -> NativeWindowIdentity.Snapshot in
+                // Sample the button once, before enumerating. The main actor reads it again only after this
+                // closure returns, and the user may have released it by then. See WindowEnumerationState.record
+                let isMouseButtonDown = isLeftMouseButtonDown
                 var tracked = prior.retainingWindows(windows.threadGuarded)
                 let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
                     ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
@@ -303,7 +306,7 @@ final class MacApp: AbstractApp {
                 if !unresponsive {
                     fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
                         try job.checkCancellation()
-                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job).map { _ in () }
+                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job, isMouseButtonDown: isMouseButtonDown).map { _ in () }
                     }
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
@@ -320,19 +323,24 @@ final class MacApp: AbstractApp {
                     previous: prior.statuses,
                     unresponsive: unresponsive,
                     locked: locked,
+                    isMouseButtonDown: isMouseButtonDown,
                 )
                 return NativeWindowIdentity.Snapshot(
                     statuses: observation.statuses,
                     read: observation.read,
                     fingerprints: tracked.mapValues(\.fingerprint),
                     fingerprintPending: fingerprintPending,
+                    isMouseButtonDown: isMouseButtonDown,
                 )
             }
         windowsCount = snapshot.statuses.count
         for id in snapshot.fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
         let snapshotResult = windowIdentity.reconcile(
             snapshot, after: prior,
-            nativeTabs: experimentalNativeTabs, mouseDown: isLeftMouseButtonDown, locked: locked,
+            // A snapshot enumerated with the button down lacks the replacement of a clicked tab, whose registration
+            // is deferred. Taking it as the tab baseline after a release would hide the old tab without a remap, and
+            // the replacement would be registered as a new window on the focused workspace, possibly on another monitor
+            nativeTabs: experimentalNativeTabs, mouseDown: snapshot.isMouseButtonDown || isLeftMouseButtonDown, locked: locked,
             pendingWrites: setFrameJobs.keys, cancelFrameWrite: cancelFrameWrite,
         )
         launchPlacementSnapshot = snapshotResult
@@ -515,12 +523,13 @@ extension [UInt32: AxWindow] {
         _ axWindow: AXUIElement,
         _ pid: pid_t,
         _ job: RunLoopJob,
+        isMouseButtonDown: Bool = isLeftMouseButtonDown,
     ) throws -> ResOrTimeout<AxWindow?> {
         if let existing = self[id] { return .succ(existing) }
         // Delay new window detection if mouse is down
         // It helps with apps that allow dragging their tabs out to create new windows
         // https://github.com/nikitabobko/AeroSpace/issues/1001
-        if isLeftMouseButtonDown { return .succ(nil) }
+        if isMouseButtonDown { return .succ(nil) }
 
         let window = try AxWindow.new(windowId: id, axWindow, pid, job)
         if case .succ(let window?) = window { self[id] = window }
