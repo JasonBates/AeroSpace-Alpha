@@ -554,6 +554,12 @@ signing identity and the laptop address are read from
 `~/.config/aerospace/env` (`AEROSPACE_CODESIGN_IDENTITY`, `AEROSPACE_LAPTOP`;
 template in `personal-build.env.example`), which is never committed.
 
+## Performance checks
+
+The [benchmark guide](../script/benchmarks/README.md) covers two repeatable
+workflows on simulated displays and a separate read-only sample of CPU,
+memory and CLI response times on the installed build.
+
 ## After merging upstream
 
 Alpha takes upstream `main` by merging it in, in ordered chunks when upstream
