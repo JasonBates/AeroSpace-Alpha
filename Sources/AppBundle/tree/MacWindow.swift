@@ -278,8 +278,13 @@ final class MacWindow: Window {
         try await macApp.getAxSize(windowId, cm)
     }
 
-    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
-        macApp.setAxFrame(windowId, topLeft, size, observedMinimumSize: observedMinimumSize, nativeGeometryGeneration: nativeGeometryGeneration)
+    override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, onRejected: FrameRejection?) {
+        macApp.setAxFrame(
+            windowId, topLeft, size,
+            observedMinimumSize: observedMinimumSize,
+            nativeGeometryGeneration: nativeGeometryGeneration,
+            onRejected: onRejected,
+        )
     }
 
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {

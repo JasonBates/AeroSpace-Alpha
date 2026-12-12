@@ -1,6 +1,8 @@
 import AppKit
 import Common
 
+typealias FrameRejection = @MainActor @Sendable () -> Void
+
 open class Window: TreeNode, Hashable {
     let windowId: OpaqueWindowId
     let app: any AbstractApp
@@ -92,7 +94,42 @@ open class Window: TreeNode, Hashable {
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
-    func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
+    @MainActor private var frameWriteRevision = 0
+    @MainActor private var retryTiledFrame = false
+
+    @MainActor
+    final func applyTiledFrame(_ frame: Rect) {
+        let changed = lastAppliedLayoutPhysicalRect != frame
+        guard changed || retryTiledFrame else { return }
+        lastAppliedLayoutPhysicalRect = frame
+        // Only the first attempt gets a rejection handler. A stubborn app's resize
+        // notifications cannot turn the retry into an endless cycle of AX writes.
+        setAxFrame(frame.topLeftCorner, frame.size, retryOnRejection: changed)
+    }
+
+    @MainActor
+    final func setAxFrame(_ topLeft: Point?, _ size: CGSize?, retryOnRejection: Bool = false) {
+        frameWriteRevision += 1
+        retryTiledFrame = false
+        guard retryOnRejection else {
+            writeAxFrame(topLeft, size, onRejected: nil)
+            return
+        }
+        let revision = frameWriteRevision
+        let generation = nativeGeometryGeneration
+        writeAxFrame(topLeft, size) { [weak self] in
+            guard let self, frameWriteRevision == revision, nativeGeometryGeneration == generation,
+                  lifeStatus == .alive, parent is TilingContainer, lastAppliedLayoutPhysicalRect != nil
+            else { return }
+            retryTiledFrame = true
+            if !isUnitTest && currentlyManipulatedWithMouseWindowId == nil {
+                scheduleCancellableCompleteRefreshSession(.ax("frameWriteRejected"))
+            }
+        }
+    }
+
+    @MainActor
+    func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, onRejected: FrameRejection?) { die("Not implemented") }
 }
 
 enum MacosWindowNativeState: Sendable {

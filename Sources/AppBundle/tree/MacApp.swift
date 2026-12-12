@@ -259,15 +259,29 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, observedMinimumSize: ObservedMinimumSize, nativeGeometryGeneration: Int) {
+    func setAxFrame(
+        _ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?,
+        observedMinimumSize: ObservedMinimumSize,
+        nativeGeometryGeneration: Int,
+        onRejected: FrameRejection?,
+    ) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
-            let sizeWrites = try disableAnimations(app: axApp.threadGuarded, job) {
+        let reject: @Sendable () -> Void = {
+            guard let onRejected else { return }
+            Task.startUnstructured { @MainActor in
+                try await Task.sleep(for: .milliseconds(150))
+                onRejected()
+            }
+        }
+        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable, onMissing: reject) { [axApp] window, job in
+            let (accepted, sizeWrites) = try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
+            try job.checkCancellation()
+            // A failed AX write may leave the old size in place. It says nothing about the app's minimum.
+            guard accepted else { return reject() }
             // Read the size back: an app that refuses to shrink shows its minimum size this way
             guard let size, canLearnMinimumSize(afterSizeWrites: sizeWrites) else { return }
-            try job.checkCancellation()
             guard let observed = window.get(Ax.sizeAttr),
                   observedMinimumSize.updated(requested: size, observed: observed) != observedMinimumSize else { return }
             Task.startUnstructured { @MainActor in
@@ -634,12 +648,23 @@ final class MacApp: AbstractApp {
         }
     }
 
-    private func withWindowAsync(_ windowId: OpaqueWindowId, _ cm: CancellationMode, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> ()) -> RunLoopJob {
-        guard let nativeWindowId = windowIdMapping.forward[windowId] else { return .cancelled }
-        return thread?.runInLoopAsync(job: RunLoopJob(cm)) { [windows] job in
-            guard let window = windows.threadGuarded[nativeWindowId] else { return }
+    private func withWindowAsync(
+        _ windowId: OpaqueWindowId,
+        _ cm: CancellationMode,
+        onMissing: (@Sendable () -> Void)? = nil,
+        _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> (),
+    ) -> RunLoopJob {
+        guard let nativeWindowId = windowIdMapping.forward[windowId], let thread else {
+            onMissing?()
+            return .cancelled
+        }
+        return thread.runInLoopAsync(job: RunLoopJob(cm)) { [windows] job in
+            guard let window = windows.threadGuarded[nativeWindowId] else {
+                onMissing?()
+                return
+            }
             try? body(window.ax, job)
-        } ?? .cancelled
+        }
     }
 }
 
@@ -891,18 +916,18 @@ private func getAxRect(window: AXUIElement, job: RunLoopJob) throws -> Rect? {
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
 }
 
-/// Returns the results of the size writes
+/// The last size write and the position determine whether to retry. Both sizes matter for learning.
 @discardableResult
-private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws -> [AxResult<Void>] {
+private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws -> (Bool, [AxResult<Void>]) {
     var sizeWrites: [AxResult<Void>] = []
     // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
     //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
     if let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
     try job.checkCancellation()
-    if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return sizeWrites }
+    let moved = topLeft.map { window.set(Ax.topLeftCornerAttr, $0) } ?? true
     try job.checkCancellation()
-    if let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
-    return sizeWrites
+    if topLeft != nil, let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
+    return (moved && (size == nil || sizeWrites.last?.valueOrNil != nil), sizeWrites)
 }
 
 // Some undocumented magic

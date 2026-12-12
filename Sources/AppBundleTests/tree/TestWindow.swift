@@ -63,12 +63,18 @@ final class TestWindow: Window, CustomStringConvertible {
         return reply
     }
 
-    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+    var delayedFrameRejection: FrameRejection?
+    var delayFrameRejection = false
+
+    override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, onRejected: FrameRejection?) {
         let callback = onSetAxFrame
         onSetAxFrame = nil
-        MainActor.assumeIsolated { callback?() }
+        callback?()
         setAxFrameCallCountForTest += 1
-        if rejectAxFrameChangesForTest { return }
+        if rejectAxFrameChangesForTest {
+            if delayFrameRejection { delayedFrameRejection = onRejected } else { onRejected?() }
+            return
+        }
         let current = _rect ?? Rect(topLeftX: 0, topLeftY: 0, width: 0, height: 0)
         _rect = Rect(
             topLeftX: topLeft?.x ?? current.topLeftX,
