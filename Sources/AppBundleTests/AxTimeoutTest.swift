@@ -132,8 +132,8 @@ private struct TimingOutAxElement: AxUiElementMock {
     let base: [String: Json]
     let timedOutKey: String
 
-    func getResult<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
-        attr.key == timedOutKey ? .timeout : base.getResult(attr)
+    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
+        attr.key == timedOutKey ? .timeout : base.getIndividual(attr)
     }
 
     func containingNativeWindowId() -> AxResult<CGWindowID> {
@@ -147,7 +147,7 @@ private struct FakeAxElement: AxUiElementMock {
     var timedOut: Set<String> = []
     var windowId: CGWindowID = 1
 
-    func getResult<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
+    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
         if timedOut.contains(attr.key) { return .timeout }
         guard let value = values[attr.key] else { return .fail }
         return .succ(value as! Attr.T)

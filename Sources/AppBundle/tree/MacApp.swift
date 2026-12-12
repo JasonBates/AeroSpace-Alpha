@@ -34,9 +34,6 @@ final class MacApp: AbstractApp {
     @MainActor private(set) var launchPlacementSnapshot: MacAppRefreshResult?
     private var thread: Thread?
     private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
-    // Never pruned: while the screen is locked, AX reports windows as gone, and closedWindowsCache matches
-    // the windows re-detected after unlock by their OpaqueWindowId
-    // todo: start prunning after we get rid of closedWindowsCache
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
     @MainActor private static var focusJob: RunLoopJob? = nil
     @MainActor fileprivate static var isPrivateFocusDisabledForProcess = false
@@ -90,7 +87,7 @@ final class MacApp: AbstractApp {
             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
                 let axApp = AXUIElementCreateApplication(pid)
                 let handlers: HandlerToNotifKeyMapping = unsafe [
-                    (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]),
+                    (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
                 ]
                 let job = RunLoopJob(.cancellable)
                 let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(pid, axApp, job, handlers)) ?? []
@@ -160,7 +157,7 @@ final class MacApp: AbstractApp {
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
         let focused = try await thread?.runInLoop(cm) { [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
-            switch axApp.threadGuarded.getResult(Ax.focusedWindowReportingTimeoutsAttr).flattened() {
+            switch axApp.threadGuarded.getIndividual(Ax.focusedWindowReportingTimeoutsAttr).flattened() {
                 case .succ(let focused?):
                     try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax, pid, job).map { $0?.windowId }
                 case .succ(nil), .fail: .succ(nil)
@@ -211,7 +208,7 @@ final class MacApp: AbstractApp {
                 // the window (e.g. still parented to its old tiling container, mid-race with
                 // normalizeLayoutReason) can be stale, so re-check the live AX attribute right before
                 // acting instead of trusting state computed earlier in the same event.
-                guard window.get(Ax.minimizedAttr) != true else { return }
+                guard case .succ(let minimized) = window.getIndividual(Ax.minimizedAttr).asResOrTimeout, minimized != true else { return }
                 let didFocus = try performPrivateFocus(job: job, makeKey: {
                     UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
                     defer { UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey) }
@@ -245,7 +242,7 @@ final class MacApp: AbstractApp {
         } else {
             MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
                 // See the matching guard in the private-focus branch above: re-check live state, not stale caller state.
-                guard window.get(Ax.minimizedAttr) != true else { return }
+                guard case .succ(let minimized) = window.getIndividual(Ax.minimizedAttr).asResOrTimeout, minimized != true else { return }
                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                 try performNativeFocus(
                     job: job,
@@ -305,7 +302,7 @@ final class MacApp: AbstractApp {
     /// an element whose window id can't be read, so a busy two-window app could be counted as having one
     func getAxWindowsCount(_ cm: CancellationMode) async throws -> Int? {
         try await thread?.runInLoop(cm) { [axApp] job in
-            axWindowsCount(axApp.threadGuarded.getResult(Ax.windowsReportingTimeoutsAttr))
+            axWindowsCount(axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr))
         }
     }
 
@@ -391,23 +388,23 @@ final class MacApp: AbstractApp {
     /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
     func isMacosNativeFullscreen(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
         try await withWindow(windowId, cm) { window, job in
-            window.getResult(Ax.isFullscreenAttr).asResOrTimeout
+            window.getIndividual(Ax.isFullscreenAttr).asResOrTimeout
         } ?? .succ(nil)
     }
 
     /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
     func isMacosNativeMinimized(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
         try await withWindow(windowId, cm) { window, job in
-            window.getResult(Ax.minimizedAttr).asResOrTimeout
+            window.getIndividual(Ax.minimizedAttr).asResOrTimeout
         } ?? .succ(nil)
     }
 
     func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<MacosWindowNativeState>? {
         try await withWindow(windowId, cm) { window, job in
-            guard case .succ(let fullscreen) = window.getResult(Ax.isFullscreenAttr).asResOrTimeout else { return .timeout }
+            let (fullscreenResult, minimizedResult) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
+            guard case .succ(let fullscreen) = fullscreenResult.asResOrTimeout else { return .timeout }
             if fullscreen == true { return .succ(.nativeFullscreen) }
-            try job.checkCancellation()
-            guard case .succ(let minimized) = window.getResult(Ax.minimizedAttr).asResOrTimeout else { return .timeout }
+            guard case .succ(let minimized) = minimizedResult.asResOrTimeout else { return .timeout }
             return .succ(minimized == true ? .nativeMinimized : .normal)
         }
     }
@@ -474,8 +471,8 @@ final class MacApp: AbstractApp {
             .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
                 var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                 let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
-                    ? axApp.threadGuarded.getResult(Ax.launchBaselineWindowsAttr)
-                    : axApp.threadGuarded.getResult(Ax.windowsReportingTimeoutsAttr).flattened()
+                    ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
+                    : axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr).flattened()
                 let axWindows = axWindowsResult.valueOrNil
                 // The normal refresh tolerates unavailable AX attributes. A launch baseline must
                 // distinguish a successful empty array from an unreadable/failed enumeration.
@@ -535,7 +532,7 @@ final class MacApp: AbstractApp {
 
         // An incomplete snapshot cannot prove a transition. Keep the last complete observation
         // so a successful retry can still recognise a native tab change.
-        if canConcludeNativeTabSwap(incomplete: incomplete, hasFingerprintPendingWindows: !fingerprintPending.isEmpty) {
+        if experimentalNativeTabs, canConcludeNativeTabSwap(incomplete: incomplete, hasFingerprintPendingWindows: !fingerprintPending.isEmpty) {
             nonidempotentNativeTabSwapHeuristic(&aliveOrInvisible, snapshot.2)
         }
         var result: [OpaqueWindowId: WindowLifeStatus] = [:]
@@ -544,6 +541,11 @@ final class MacApp: AbstractApp {
         }
         for windowId in setFrameJobs.keys where !result.keys.contains(windowId) {
             setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        }
+        if !incomplete && fingerprintPending.isEmpty {
+            windowIdMapping.removeAll { windowId, _ in
+                result[windowId] == nil && MacWindow.allWindowsMap[windowId] == nil && !isClosedWindowCached(windowId)
+            }
         }
         let awaitingFocusedWindow = focusedWindowAwaitingEnumeration.map { aliveOrInvisible[$0] != .alive } == true
         let snapshotResult = MacAppRefreshResult(windows: result, incomplete: incomplete || awaitingFocusedWindow)
@@ -734,10 +736,13 @@ struct AxNativeTabGroupFingerprint: Equatable, Sendable {
 /// leave a bogus one (no subrole, no buttons) that matches the wrong window in a native tab swap or misses the
 /// right one, so the window is tracked on a later refresh instead. Upstream ee90359d
 func axNativeTabGroupFingerprint(of ax: AxUiElementMock) -> ResOrTimeout<AxNativeTabGroupFingerprint> {
-    guard case .succ(let subrole) = ax.getResult(Ax.subroleAttr).asResOrTimeout,
-          case .succ(let closeButton) = ax.getResult(Ax.closeButtonAttr).asResOrTimeout,
-          case .succ(let fullscreenButton) = ax.getResult(Ax.fullscreenButtonAttr).asResOrTimeout,
-          case .succ(let minimizeButton) = ax.getResult(Ax.minimizeButtonAttr).asResOrTimeout
+    let (role, close, fullscreen, minimize) = ax.getMultiple(
+        Ax.subroleAttr, Ax.closeButtonAttr, Ax.fullscreenButtonAttr, Ax.minimizeButtonAttr,
+    )
+    guard case .succ(let subrole) = role.asResOrTimeout,
+          case .succ(let closeButton) = close.asResOrTimeout,
+          case .succ(let fullscreenButton) = fullscreen.asResOrTimeout,
+          case .succ(let minimizeButton) = minimize.asResOrTimeout
     else { return .timeout }
     return .succ(AxNativeTabGroupFingerprint(
         axSubrole: subrole ?? "",
@@ -910,9 +915,9 @@ private func getWindowServerWindowIds(ownerPid: pid_t) -> Set<UInt32>? {
 }
 
 private func getAxRect(window: AXUIElement, job: RunLoopJob) throws -> Rect? {
-    guard let topLeftCorner = window.get(Ax.topLeftCornerAttr) else { return nil }
     try job.checkCancellation()
-    guard let size = window.get(Ax.sizeAttr) else { return nil }
+    let (position, dimensions) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
+    guard let topLeftCorner = position.valueOrNil, let size = dimensions.valueOrNil else { return nil }
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
 }
 

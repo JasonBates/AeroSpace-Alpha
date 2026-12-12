@@ -2,6 +2,9 @@ import AppKit
 import Common
 import Foundation
 
+nonisolated(unsafe) var _experimentalNativeTabs: Bool? = nil
+var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
+
 @MainActor public func initAppBundle() {
     checkFocusPrivateApiCrashGuard()
     Task.startUnstructured {
@@ -18,6 +21,7 @@ import Foundation
 
         await bootstrapConfig_nonCancellable()
         _ = await reloadConfig_nonCancellable()
+        unsafe _experimentalNativeTabs = config.experimentalNativeTabs
 
         startUnixSocketServer()
         GlobalObserver.initObserver()

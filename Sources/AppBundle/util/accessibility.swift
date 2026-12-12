@@ -386,7 +386,7 @@ private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
 }
 
 extension AXUIElement: AxUiElementMock {
-    func getResult<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
+    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var raw: AnyObject?
@@ -394,6 +394,33 @@ extension AXUIElement: AxUiElementMock {
             case .success: raw.flatMap(attr.getter).map(AxResult.succ) ?? .fail
             case let error: .init(error)
         }
+    }
+
+    func getMultiple<each Attr: ReadableAttr>(_ attr: repeat each Attr) -> (repeat AxResult<(each Attr).T>) {
+        var keys: [CFString] = []
+        for attr in repeat each attr { keys.append(attr.key as CFString) }
+        let state = signposter.beginInterval(#function, "attrs: \(keys) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
+        defer { signposter.endInterval(#function, state) }
+        var raw: CFArray?
+        let error = unsafe AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, [], &raw)
+        let values: [AnyObject] = error == .success ? raw as [AnyObject]? ?? [] : []
+        let axValueTypeId = AXValueGetTypeID()
+        let nullType = CFNullGetTypeID()
+        var index = 0
+        func value<A: ReadableAttr>(_ attr: A) -> AxResult<A.T> {
+            defer { index += 1 }
+            if error != .success { return .init(error) }
+            guard let value = values.getOrNil(atIndex: index) else { return .fail }
+            let type = CFGetTypeID(value)
+            if type == nullType { return .fail } // For confidence
+            // See AXUIElementCopyMultipleAttributeValues docs
+            if type == axValueTypeId && AXValueGetType(value as! AXValue).rawValue == kAXValueAXErrorType {
+                var attrError: AXError = .failure
+                return unsafe AXValueGetValue(value as! AXValue, .axError, &attrError) ? .init(attrError) : .fail
+            }
+            return attr.getter(value).map(AxResult.succ) ?? .fail
+        }
+        return (repeat value(each attr))
     }
 
     @discardableResult func set<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> Bool {
@@ -422,16 +449,8 @@ extension AXUIElement: AxUiElementMock {
             case let error: .init(error)
         }
     }
-
-    var pid: pid_t? {
-        var pid: pid_t = 0
-        return unsafe AXUIElementGetPid(self, &pid) == .success ? pid : nil
-    }
 }
 
-/// The result of an AX read. Unlike a plain optional, it tells "the attribute has no value" (`.fail`) apart from
-/// "the app didn't answer in time" (`.timeout`), so that a slow app isn't mistaken for a missing attribute.
-/// Ported from upstream 613ce915
 enum AxResult<T> {
     case succ(T)
     case fail

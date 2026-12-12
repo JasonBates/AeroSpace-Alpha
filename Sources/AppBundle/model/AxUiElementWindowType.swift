@@ -40,7 +40,7 @@ extension AxUiElementMock {
         // - macOS native file picker (IntelliJ -> "Open...") (kAXDialogSubrole value)
         //
         // Minimized windows or windows of a hidden app have subrole "AXDialog"
-        guard case .succ(let subrole) = getResult(Ax.subroleAttr).asResOrTimeout else { return .timeout }
+        guard case .succ(let subrole) = getIndividual(Ax.subroleAttr).asResOrTimeout else { return .timeout }
         if subrole != kAXStandardWindowSubrole &&
             id != .qutebrowser // qutebrowser regular window has AXDialog subrole when decorations are disabled
         {
@@ -56,6 +56,13 @@ extension AxUiElementMock {
         if id == .ghostty {
             return isButtonEnabled(Ax.fullscreenButtonAttr).map { !$0 }
                 .and { isButtonEnabled(Ax.closeButtonAttr) }
+        }
+        if id == .rex {
+            return getIndividual(Ax.fullscreenButtonAttr).asResOrTimeout.flatMap { fullscreenButton in
+                guard let fullscreenButton else { return .succ(true) }
+                return fullscreenButton.getIndividual(Ax.enabledAttr).asResOrTimeout.map { $0 != true }
+                    .and { isButtonEnabled(Ax.closeButtonAttr) }
+            }
         }
         // Heuristic: float windows without fullscreen button (such windows are not designed to be big)
         // - IntelliJ various dialogs (Rebase..., Edit commit message, Settings, Project structure)
@@ -97,8 +104,8 @@ extension AxUiElementMock {
     }
 
     private func isButtonEnabled(_ buttonAttr: Ax.ReadableAttrImpl<any AxUiElementMock>) -> ResOrTimeout<Bool> {
-        getResult(buttonAttr).asResOrTimeout.flatMap { button in
-            button?.getResult(Ax.enabledAttr).asResOrTimeout.map { $0 == true } ?? .succ(false)
+        getIndividual(buttonAttr).asResOrTimeout.flatMap { button in
+            button?.getIndividual(Ax.enabledAttr).asResOrTimeout.map { $0 == true } ?? .succ(false)
         }
     }
 
@@ -125,14 +132,14 @@ extension AxUiElementMock {
         // https://github.com/nikitabobko/AeroSpace/issues/103
         // https://github.com/ghostty-org/ghostty/discussions/3512
         if id == .ghostty {
-            guard case .succ(let identifier) = getResult(Ax.identifierAttr).asResOrTimeout else { return .timeout }
+            guard case .succ(let identifier) = getIndividual(Ax.identifierAttr).asResOrTimeout else { return .timeout }
             if identifier == "com.mitchellh.ghostty.quickTerminal" { return .succ(false) }
         }
 
-        lazy var fullscreenButton = getResult(Ax.fullscreenButtonAttr)
+        lazy var fullscreenButton = getIndividual(Ax.fullscreenButtonAttr)
 
         if id == .xcode {
-            guard case .succ(let identifier) = getResult(Ax.identifierAttr).asResOrTimeout else { return .timeout }
+            guard case .succ(let identifier) = getIndividual(Ax.identifierAttr).asResOrTimeout else { return .timeout }
             if identifier == "open_quickly" { return .succ(false) }
         }
 
@@ -142,7 +149,7 @@ extension AxUiElementMock {
         }
 
         if activationPolicy == .accessory {
-            guard case .succ(let closeButton) = getResult(Ax.closeButtonAttr).asResOrTimeout else { return .timeout }
+            guard case .succ(let closeButton) = getIndividual(Ax.closeButtonAttr).asResOrTimeout else { return .timeout }
             if closeButton == nil && id != .steam { return .succ(false) }
         }
 
@@ -150,7 +157,7 @@ extension AxUiElementMock {
         // These are transient UI elements that should not be managed as windows.
         // https://github.com/nikitabobko/AeroSpace/issues/776
         if id == .emacs {
-            guard case .succ(let subrole) = getResult(Ax.subroleAttr).asResOrTimeout else { return .timeout }
+            guard case .succ(let subrole) = getIndividual(Ax.subroleAttr).asResOrTimeout else { return .timeout }
             if subrole == kAXFloatingWindowSubrole { return .succ(false) }
         }
 
@@ -171,44 +178,44 @@ extension AxUiElementMock {
         // - telegram image viewer (subrole == kAXFloatingWindowSubrole)
         // - Finder preview (hit space) (subrole == "Quick Look")
         // - Firefox non-native video fullscreen (about:config -> full-screen-api.macos-native-full-screen -> false, subrole == AXUnknown)
-        return getResult(Ax.closeButtonAttr).asResOrTimeout.map { $0 != nil }
+        return getIndividual(Ax.closeButtonAttr).asResOrTimeout.map { $0 != nil }
             .or { fullscreenButton.asResOrTimeout.map { $0 != nil } }
-            .or { getResult(Ax.zoomButtonAttr).asResOrTimeout.map { $0 != nil } }
-            .or { getResult(Ax.minimizeButtonAttr).asResOrTimeout.map { $0 != nil } }
+            .or { getIndividual(Ax.zoomButtonAttr).asResOrTimeout.map { $0 != nil } }
+            .or { getIndividual(Ax.minimizeButtonAttr).asResOrTimeout.map { $0 != nil } }
 
-            .or { getResult(Ax.isFocused).asResOrTimeout.map { $0 == true } } // 3 different ways to detect if the window is focused
-            .or { getResult(Ax.isMainAttr).asResOrTimeout.map { $0 == true } }
+            .or { getIndividual(Ax.isFocused).asResOrTimeout.map { $0 == true } } // 3 different ways to detect if the window is focused
+            .or { getIndividual(Ax.isMainAttr).asResOrTimeout.map { $0 == true } }
             .or { isFocusedWindowOfApp(axApp) }
 
-            .or { getResult(Ax.subroleAttr).asResOrTimeout.map { $0 == kAXStandardWindowSubrole } }
+            .or { getIndividual(Ax.subroleAttr).asResOrTimeout.map { $0 == kAXStandardWindowSubrole } }
     }
 
     private func isFocusedWindowOfApp(_ axApp: AxUiElementMock) -> ResOrTimeout<Bool> {
-        axApp.getResult(Ax.focusedWindowAttr).asResOrTimeout.flatMap { focusedWindow in
+        axApp.getIndividual(Ax.focusedWindowAttr).asResOrTimeout.flatMap { focusedWindow in
             containingNativeWindowId().asResOrTimeout.map { focusedWindow?.windowId == $0 }
         }
     }
 
     private func isWindowHeuristicOld(axApp: AxUiElementMock) -> ResOrTimeout<Bool> { // 0.18.3 hotfix
-        lazy var subrole = getResult(Ax.subroleAttr)
+        lazy var subrole = getIndividual(Ax.subroleAttr)
 
         // Try to filter out incredibly weird popup like AXWindows without any buttons.
         // E.g.
         // - Sonoma (macOS 14) keyboard layout switch
         // - IntelliJ context menu (right mouse click)
         // - Telegram context menu (right mouse click)
-        let isWeirdPopup = getResult(Ax.closeButtonAttr).asResOrTimeout.map { $0 == nil }
-            .and { getResult(Ax.fullscreenButtonAttr).asResOrTimeout.map { $0 == nil } }
-            .and { getResult(Ax.zoomButtonAttr).asResOrTimeout.map { $0 == nil } }
-            .and { getResult(Ax.minimizeButtonAttr).asResOrTimeout.map { $0 == nil } }
+        let isWeirdPopup = getIndividual(Ax.closeButtonAttr).asResOrTimeout.map { $0 == nil }
+            .and { getIndividual(Ax.fullscreenButtonAttr).asResOrTimeout.map { $0 == nil } }
+            .and { getIndividual(Ax.zoomButtonAttr).asResOrTimeout.map { $0 == nil } }
+            .and { getIndividual(Ax.minimizeButtonAttr).asResOrTimeout.map { $0 == nil } }
 
-            .and { getResult(Ax.isFocused).asResOrTimeout.map { $0 == false } } // Three different ways to detect if the window is not focused
-            .and { getResult(Ax.isMainAttr).asResOrTimeout.map { $0 == false } }
+            .and { getIndividual(Ax.isFocused).asResOrTimeout.map { $0 == false } } // Three different ways to detect if the window is not focused
+            .and { getIndividual(Ax.isMainAttr).asResOrTimeout.map { $0 == false } }
             .and { isFocusedWindowOfApp(axApp).map { !$0 } }
 
             .and { subrole.asResOrTimeout.map { $0 != kAXStandardWindowSubrole } }
             // Share window purple "pill" indicator has "Window" title https://github.com/nikitabobko/AeroSpace/issues/1101
-            .and { getResult(Ax.titleAttr).asResOrTimeout.map { ($0 ?? "").isEmpty || $0 == "Window" } } // Maybe it doesn't work in non-English locale
+            .and { getIndividual(Ax.titleAttr).asResOrTimeout.map { ($0 ?? "").isEmpty || $0 == "Window" } } // Maybe it doesn't work in non-English locale
         guard case .succ(let isWeirdPopup) = isWeirdPopup else { return .timeout }
         if isWeirdPopup {
             return .succ(false)

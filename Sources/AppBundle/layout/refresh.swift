@@ -224,7 +224,7 @@ func refreshModel_nonCancellable() async {
 @MainActor
 private func refresh() async throws {
     // Garbage collect terminated apps and windows before working with all windows
-    let mapping = try await MacApp
+    let mapping: [MacApp: MacAppRefreshResult] = try await MacApp
         .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     for (app, result) in mapping where result.incomplete {
         scheduleEnumerationRetry(.app(app.pid))
@@ -283,14 +283,16 @@ private func layoutWorkspaces() async throws {
     }
     var coveredSpots: [HideCornerCoverSpot: Rect] = [:]
     for workspace in Workspace.all where !workspace.isVisible {
-        let spot = monitorToHideSpot[workspace.workspaceMonitorInfo.rect.topLeftCorner]
+        guard let monitorInfo = workspace.nodeMonitorInfo else { continue }
+        let spot = monitorToHideSpot[monitorInfo.rect.topLeftCorner]
         let windows = workspace.allInhabitedLeafWindowsRecursive
         for window in windows {
+            guard !workspace.isVisible, workspace.nodeMonitorInfo != nil, window.nodeWorkspace === workspace else { continue }
             try await (window as! MacWindow).hideInCorner(spot?.corner ?? .bottomRightCorner, on: spot?.monitor) // todo as!
         }
-        if config.hiddenWindowsOcclusionCover && !windows.isEmpty {
+        if workspace.nodeMonitorInfo != nil, !workspace.isVisible, config.hiddenWindowsOcclusionCover && !windows.isEmpty {
             let corner = spot?.corner ?? .bottomRightCorner
-            let monitor = spot?.monitor ?? workspace.workspaceMonitorInfo
+            let monitor = spot?.monitor ?? monitorInfo
             coveredSpots[HideCornerCoverSpot(monitorTopLeft: monitor.rect.topLeftCorner, corner: corner)] =
                 hideCornerCoverRect(visibleRect: monitor.visibleRect, corner: corner)
         }

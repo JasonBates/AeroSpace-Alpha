@@ -65,7 +65,7 @@ extension TreeNode {
     }
 
     var mostRecentWindowRecursive: Window? {
-        self as? Window ?? mostRecentChild?.mostRecentWindowRecursive
+        self as? Window ?? _mruChildren.lazy.compactMap(\.mostRecentWindowRecursive).first
     }
 
     /// Unlike mostRecentWindowRecursive, skips the MRU children that don't contain windows.

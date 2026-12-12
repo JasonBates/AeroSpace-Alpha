@@ -1,9 +1,7 @@
 import AppKit
 import Common
 
-private let macosNativeFullscreenRestorePointKey = TreeNodeUserDataKey<MacosNativeFullscreenRestorePoint>(
-    key: "macosNativeFullscreenRestorePoint",
-)
+private let macosNativeFullscreenRestorePointKey = TreeNodeLocal<MacosNativeFullscreenRestorePoint>()
 
 private struct FlattenedParentRestorePoint {
     let outerBinding: BindingData
@@ -229,7 +227,7 @@ func normalizeLayoutReason() async throws {
     try await validateStillPopups()
 }
 
-private let macosMinimizedFromWorkspaceKey = TreeNodeUserDataKey<String>(key: "macosMinimizedFromWorkspace")
+private let macosMinimizedFromWorkspaceKey = TreeNodeLocal<String>()
 
 /// Park a window that macOS minimized, remembering its workspace so it comes back to the same place
 @MainActor func bindToMacosMinimizedContainer(_ window: Window) {
