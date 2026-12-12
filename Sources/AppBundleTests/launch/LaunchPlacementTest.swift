@@ -289,7 +289,7 @@ final class LaunchPlacementTest: XCTestCase {
         let h = harness()
         let token = await armed(h)
         let old = TestWindow.new(id: 2, parent: globalFocus.workspace.rootTilingContainer)
-        cacheClosedWindowIfNeeded()
+        cacheClosedWindowIfNeeded(disappearing: [old], screenLocked: true)
         XCTAssertTrue(isClosedWindowCached(old.windowId))
         let data = initialWindowBindingData(windowType: .window, fallbackWorkspace: globalFocus.workspace, placement: h.placement, bundleId: "app", token: token, observation: h.observation(cached: isClosedWindowCached(old.windowId)))
         assertEquals(data.parent.nodeWorkspace?.name, globalFocus.workspace.name)

@@ -148,14 +148,21 @@ func refreshModel_nonCancellable() async {
 @MainActor
 private func refresh() async throws {
     // Garbage collect terminated apps and windows before working with all windows
+    let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     let mapping: [MacApp: MacAppRefreshResult] = try await MacApp
-        .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: frontmost)
     for (app, result) in mapping where result.shouldRetry {
         scheduleEnumerationRetry(.app(app.pid))
     }
 
-    for window in MacWindow.allWindows where mapping[window.macApp]?.windows[window.windowId] == nil {
-        window.garbageCollect(skipClosedWindowsCache: false)
+    let missing = MacWindow.allWindows.filter { mapping[$0.macApp]?.windows[$0.windowId] == nil }
+    if !missing.isEmpty {
+        // The session can lock while the AX workers are enumerating.
+        let locked = frontmost == lockScreenAppBundleId || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == lockScreenAppBundleId
+        cacheClosedWindowIfNeeded(disappearing: missing, screenLocked: locked)
+        for window in missing {
+            window.garbageCollect(skipClosedWindowsCache: true)
+        }
     }
     for (app, result) in mapping {
         app.reconcileKnownWindows(result)

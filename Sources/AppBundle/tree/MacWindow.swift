@@ -127,8 +127,7 @@ final class MacWindow: Window {
         macApp.setNativeMinimized(windowId, value)
     }
 
-    // skipClosedWindowsCache is an optimization when it's definitely not necessary to cache closed window.
-    //                        If you are unsure, it's better to pass `false`
+    // Explicit closes skip capture. A complete refresh has already classified the missing batch.
     @MainActor
     func garbageCollect(skipClosedWindowsCache: Bool) {
         let wasFocused = globalFocus.windowOrNil == self
@@ -138,7 +137,10 @@ final class MacWindow: Window {
         }
         lifeStatus = .dead
         if let focusHold { workspaceFocusHold = focusHold }
-        if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
+        if !skipClosedWindowsCache && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == lockScreenAppBundleId {
+            cacheClosedWindowIfNeeded(disappearing: [self], screenLocked: true)
+        }
+        invalidateClosedWindowsCacheIfNeeded(removing: windowId)
         let parent = unbindFromParent().parent
         let deadWindowWorkspace = parent.nodeWorkspace
         forgetWindowWorkspace(windowId)

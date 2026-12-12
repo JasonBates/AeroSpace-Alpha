@@ -5,29 +5,33 @@ import Common
 ///
 /// When you lock the screen, all accessibility API becomes unobservable (all attributes become empty, window id
 /// becomes nil, etc.) which tricks AeroSpace into thinking that all windows were closed.
-/// That's why every time a window dies AeroSpace caches the "entire world" (unless window is already presented in the cache)
-/// so that once the screen is unlocked, AeroSpace could restore windows to where they were
+/// Keep a snapshot during that loss, but only let windows that disappeared in it trigger a restore.
+/// macOS can reuse a closed window's native ID for an unrelated window in the same process.
 @MainActor private var closedWindowsCache = FrozenWorld(monitors: [], windowIds: [])
 
+@MainActor private var pendingReturns: Set<OpaqueWindowId> = []
+
 @MainActor func isClosedWindowCached(_ windowId: OpaqueWindowId) -> Bool {
-    closedWindowsCache.windowIds.contains(windowId)
+    pendingReturns.contains(windowId)
 }
 
 struct FrozenMonitor: Sendable {
-    let visibleWorkspace: String
+    let visibleWorkspace: String?
     let topLeftCorner: Point
     let workspaces: [FrozenWorkspace]
 
     @MainActor init(_ monitor: Monitor) {
         self.topLeftCorner = monitor.info.rect.topLeftCorner
-        self.workspaces = monitor.getWorkspacesContainerOrCreate().children.map { FrozenWorkspace($0 as! Workspace) }
-        self.visibleWorkspace = monitor.getWorkspacesContainerOrCreate().getVisibleWorkspaceOrCreate(parent: monitor).name
+        let container = monitor.children.first as? WorkspacesContainer
+        let workspaces = container?.children.filterIsInstance(of: Workspace.self) ?? []
+        self.workspaces = workspaces.map(FrozenWorkspace.init)
+        self.visibleWorkspace = workspaces.first(where: { $0.isVisible })?.name
     }
 }
 
 struct FrozenWorkspace: Sendable {
     let name: String
-    let rootTilingNode: FrozenContainer
+    let rootTilingNode: FrozenContainer?
     let floatingWindows: [FrozenWindow]
     let macosUnconventionalWindows: [FrozenWindow]
     let mostRecentWindowId: OpaqueWindowId?
@@ -35,34 +39,42 @@ struct FrozenWorkspace: Sendable {
     @MainActor init(_ workspace: Workspace) {
         name = workspace.name
         mostRecentWindowId = workspace.mostRecentWindowRecursive?.windowId
-        rootTilingNode = FrozenContainer(workspace.rootTilingContainer)
-        floatingWindows = workspace.floatingWindows.map(FrozenWindow.init)
-        macosUnconventionalWindows =
-            workspace.macOsNativeHiddenAppsWindowsContainer.children.map { FrozenWindow($0 as! Window) } +
-            workspace.macOsNativeFullscreenWindowsContainer.children.map { FrozenWindow($0 as! Window) }
+        // Workspace accessors lazily create containers, which changes the most recent child.
+        let children = workspace.children
+        rootTilingNode = children.filterIsInstance(of: TilingContainer.self).first.map(FrozenContainer.init)
+        floatingWindows = children.filterIsInstance(of: FloatingWindowsContainer.self)
+            .flatMap { $0.children }.filterIsInstance(of: Window.self).map(FrozenWindow.init)
+        macosUnconventionalWindows = children.filter { $0 is MacosHiddenAppsWindowsContainer || $0 is MacosFullscreenWindowsContainer }
+            .flatMap { $0.children }.filterIsInstance(of: Window.self).map(FrozenWindow.init)
     }
 }
 
-@MainActor func cacheClosedWindowIfNeeded() {
-    let allWs = Workspace.all
-    let allWindowIds = allWs.flatMap { collectAllWindowIdsRecursive($0) }.toSet()
-    if allWindowIds.isSubset(of: closedWindowsCache.windowIds) {
-        return // already cached
+@MainActor func cacheClosedWindowIfNeeded(disappearing: [Window], screenLocked: Bool) {
+    // A lock notification can race enumeration. Without a lock signal require simultaneous
+    // loss of the entire desktop across processes, never a sequence of unrelated closes.
+    let missing = disappearing.filter { $0.nodeWorkspace != nil }
+    if !screenLocked && Set(missing.map { $0.app.pid }).count < 2 { return }
+    let allWindowIds = Workspace.all.flatMap { collectAllWindowIdsRecursive($0) }.toSet()
+    let lost = missing.map(\.windowId).toSet()
+    guard !lost.isEmpty, screenLocked || lost == allWindowIds else { return }
+    if !allWindowIds.isSubset(of: closedWindowsCache.windowIds) {
+        closedWindowsCache = FrozenWorld(
+            monitors: Monitor.all.map(FrozenMonitor.init),
+            windowIds: allWindowIds,
+        )
+        pendingReturns = []
     }
-    closedWindowsCache = FrozenWorld(
-        monitors: Monitor.all.map(FrozenMonitor.init),
-        windowIds: allWindowIds,
-    )
+    pendingReturns.formUnion(lost)
 }
 
 @MainActor func restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: Window) async throws -> Bool {
-    if !isClosedWindowCached(newlyDetectedWindow.windowId) {
-        return false
-    }
+    guard pendingReturns.remove(newlyDetectedWindow.windowId) != nil else { return false }
+    let snapshot = closedWindowsCache
+    if pendingReturns.isEmpty { resetClosedWindowsCache() }
     let monitors = globalUnsortedMonitorInfos
     let topLeftCornerToMonitorInfo = monitors.grouped { $0.rect.topLeftCorner }
 
-    for monitor in closedWindowsCache.monitors {
+    for monitor in snapshot.monitors {
         for frozenWorkspace in monitor.workspaces {
             let workspace = Workspace.get(byName: frozenWorkspace.name)
             _ = topLeftCornerToMonitorInfo[monitor.topLeftCorner]?
@@ -74,12 +86,14 @@ struct FrozenWorkspace: Sendable {
             for frozenWindow in frozenWorkspace.macosUnconventionalWindows { // Will get fixed by normalizations
                 MacWindow.get(byId: frozenWindow.id)?.bindAsFloatingWindow(to: workspace)
             }
-            let prevRoot = workspace.rootTilingContainer // Save prevRoot into a variable to avoid it being garbage collected earlier than needed
-            let potentialOrphans = prevRoot.allLeafWindowsRecursive
-            prevRoot.unbindFromParent()
-            restoreTreeRecursive(frozenContainer: frozenWorkspace.rootTilingNode, parent: workspace, index: INDEX_BIND_LAST)
-            for window in (potentialOrphans - workspace.rootTilingContainer.allLeafWindowsRecursive) {
-                _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
+            if let root = frozenWorkspace.rootTilingNode {
+                let prevRoot = workspace.rootTilingContainer // Save prevRoot into a variable to avoid it being garbage collected earlier than needed
+                let potentialOrphans = prevRoot.allLeafWindowsRecursive
+                prevRoot.unbindFromParent()
+                restoreTreeRecursive(frozenContainer: root, parent: workspace, index: INDEX_BIND_LAST)
+                for window in (potentialOrphans - workspace.rootTilingContainer.allLeafWindowsRecursive) {
+                    _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
+                }
             }
             if let mostRecentWindow = frozenWorkspace.mostRecentWindowId.flatMap({ MacWindow.get(byId: $0) }),
                mostRecentWindow.nodeWorkspace == workspace
@@ -88,9 +102,11 @@ struct FrozenWorkspace: Sendable {
             }
         }
 
-        _ = topLeftCornerToMonitorInfo[monitor.topLeftCorner]?
-            .singleOrNil()?
-            .setVisibleWorkspace(Workspace.get(byName: monitor.visibleWorkspace))
+        if let name = monitor.visibleWorkspace {
+            _ = topLeftCornerToMonitorInfo[monitor.topLeftCorner]?
+                .singleOrNil()?
+                .setVisibleWorkspace(Workspace.get(byName: name))
+        }
     }
     return true
 }
@@ -125,17 +141,16 @@ private func restoreTreeRecursive(frozenContainer: FrozenContainer, parent: NonL
     return true
 }
 
-// Consider the following case:
-// 1. Close window
-// 2. The previous step lead to caching the whole world
-// 3. Change something in the layout
-// 4. Lock the screen
-// 5. The cache won't be updated because all alive windows are already cached
-// 6. Unlock the screen
-// 7. The wrong cache is used
-//
-// That's why we have to reset the cache every time layout changes. The layout can only be changed by running commands
-// and with mouse manipulations
+/// An ordinary close during staged recovery invalidates the snapshot if it still references
+/// that ID. Otherwise a late return can rebind the closed window's replacement too.
+@MainActor func invalidateClosedWindowsCacheIfNeeded(removing id: OpaqueWindowId) {
+    if closedWindowsCache.windowIds.contains(id) && !pendingReturns.contains(id) {
+        resetClosedWindowsCache()
+    }
+}
+
+/// Layout commands and mouse manipulations also supersede any unfinished recovery.
 @MainActor func resetClosedWindowsCache() {
+    pendingReturns = []
     closedWindowsCache = FrozenWorld(monitors: [], windowIds: [])
 }
