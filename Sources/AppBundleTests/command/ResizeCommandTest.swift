@@ -1,12 +1,14 @@
 @testable import AppBundle
 import Common
-import XCTest
+import Foundation
+import Testing
 
 @MainActor
-final class ResizeCommandTest: XCTestCase {
-    override func setUp() async throws { setUpWorkspacesForTests() }
+@Suite(.serializedGlobally)
+struct ResizeCommandTest {
+    init() { setUpWorkspacesForTests() }
 
-    func testParseCommand() {
+    @Test func testParseCommand() {
         testParseSingleCommandSucc("resize smart +10", ResizeCmdArgs(rawArgs: [], dimension: .smart, units: .add(10)))
         testParseSingleCommandSucc("resize smart -10", ResizeCmdArgs(rawArgs: [], dimension: .smart, units: .subtract(10)))
         testParseSingleCommandSucc("resize smart 10", ResizeCmdArgs(rawArgs: [], dimension: .smart, units: .set(10)))
@@ -28,7 +30,7 @@ final class ResizeCommandTest: XCTestCase {
         testParseCommandFail("resize smart foo", msg: "ERROR: <number> argument must be a number", exitCode: 2)
     }
 
-    func testWidthAdd_growsTargetShrinksSiblings() async {
+    @Test func testWidthAdd_growsTargetShrinksSiblings() async {
         var window1: Window!
         var window2: Window!
         var window3: Window!
@@ -46,7 +48,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window3.hWeight, 3)
     }
 
-    func testWidthSubtract_shrinksTargetGrowsSiblings() async {
+    @Test func testWidthSubtract_shrinksTargetGrowsSiblings() async {
         var window1: Window!
         var window2: Window!
         var window3: Window!
@@ -64,7 +66,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window3.hWeight, 5)
     }
 
-    func testWidthSet_diffIsAbsoluteMinusCurrent() async {
+    @Test func testWidthSet_diffIsAbsoluteMinusCurrent() async {
         var window1: Window!
         var window2: Window!
         var window3: Window!
@@ -82,7 +84,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window3.hWeight, 3)
     }
 
-    func testWidthAdd_skipsTombstones() async {
+    @Test func testWidthAdd_skipsTombstones() async {
         var window1: Window!
         var window2: Window!
         var window3: Window!
@@ -109,7 +111,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(deadContainer.hWeight, 4)
     }
 
-    func testWidthAdd_parentIsMustBeFlattened_resizesInAliveAncestor() async {
+    @Test func testWidthAdd_parentIsMustBeFlattened_resizesInAliveAncestor() async {
         var window1: Window!
         var window2: Window!
         var window3: Window!
@@ -134,7 +136,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window2.hWeight, 4)
     }
 
-    func testSingleInhabitedChildParent_failsCleanly() async {
+    @Test func testSingleInhabitedChildParent_failsCleanly() async {
         var window1: Window!
         var invisibleWindow: Window!
         Workspace.get(byName: name).rootTilingContainer.apply {
@@ -149,7 +151,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(invisibleWindow.hWeight, 4)
     }
 
-    func testHeight_climbsToVerticalAncestor() async throws {
+    @Test func testHeight_climbsToVerticalAncestor() async throws {
         // Root is horizontal; height must locate the nested vertical tile container.
         var window1: Window!
         var window2: Window!
@@ -168,7 +170,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window2.vWeight, 439.5)
     }
 
-    func testSmart_usesImmediateParentOrientation() async throws {
+    @Test func testSmart_usesImmediateParentOrientation() async throws {
         // .smart resizes along the immediate tile container's axis, even when an ancestor
         // would also qualify.
         var window1: Window!
@@ -193,7 +195,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(sibling.hWeight, siblingWidth)
     }
 
-    func testConsecutiveHeightCommandsUseUpdatedIntendedHeightBeforeLayout() async throws {
+    @Test func testConsecutiveHeightCommandsUseUpdatedIntendedHeightBeforeLayout() async throws {
         let root = globalFocus.workspace.rootTilingContainer
         root.changeOrientation(.v)
         let first = TestWindow.new(id: 1, parent: root)
@@ -208,7 +210,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(second.vWeight, 439.5)
     }
 
-    func testHeightResizeSaturatesUnequalDonorsAndRepeatedCommandsStayStable() async throws {
+    @Test func testHeightResizeSaturatesUnequalDonorsAndRepeatedCommandsStayStable() async throws {
         let workspace = globalFocus.workspace
         let root = workspace.rootTilingContainer
         root.changeOrientation(.v)
@@ -233,7 +235,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals([target.vWeight, firstDonor.vWeight, secondDonor.vWeight], [400, 339.5, 339.5])
     }
 
-    func testNestedConsecutiveHeightCommandsUseLiveAncestorHeight() async throws {
+    @Test func testNestedConsecutiveHeightCommandsUseLiveAncestorHeight() async throws {
         for adaptiveEnabled in [false, true] {
             setUpWorkspacesForTests()
             config.adaptiveLayout.enabled = .constant(adaptiveEnabled)
@@ -263,12 +265,12 @@ final class ResizeCommandTest: XCTestCase {
             try await workspace.layoutWorkspace()
             let topFrame = try await innerTop.getAxRect(.nonCancellable).orDie()
             let bottomFrame = try await innerBottom.getAxRect(.nonCancellable).orDie()
-            XCTAssertEqual(topFrame.height, 419.75, accuracy: 0.001)
-            XCTAssertEqual(bottomFrame.height, 219.75, accuracy: 0.001)
+            #expect(abs(topFrame.height - (419.75)) <= 0.001)
+            #expect(abs(bottomFrame.height - (219.75)) <= 0.001)
         }
     }
 
-    func testNestedConsecutiveHeightCommandsMatchAdaptiveAndNormalDimensionNormalization() async throws {
+    @Test func testNestedConsecutiveHeightCommandsMatchAdaptiveAndNormalDimensionNormalization() async throws {
         for adaptiveEnabled in [false, true] {
             setUpWorkspacesForTests()
             config.adaptiveLayout.enabled = .constant(adaptiveEnabled)
@@ -298,12 +300,12 @@ final class ResizeCommandTest: XCTestCase {
 
             let expectedTop: CGFloat = adaptiveEnabled ? 403.7 : 393.7
             let expectedBottom: CGFloat = adaptiveEnabled ? 235.8 : 245.8
-            XCTAssertEqual(innerTop.vWeight, expectedTop, accuracy: 0.001)
-            XCTAssertEqual(innerBottom.vWeight, expectedBottom, accuracy: 0.001)
+            #expect(abs(innerTop.vWeight - (expectedTop)) <= 0.001)
+            #expect(abs(innerBottom.vWeight - (expectedBottom)) <= 0.001)
         }
     }
 
-    func testSmartOpposite_resizesAncestorContainer() async {
+    @Test func testSmartOpposite_resizesAncestorContainer() async {
         // .smart-opposite resolves to the opposite axis (.h here) and climbs to the
         // ancestor tile container with that orientation. That ancestor's child — the
         // intermediate vertical container — is the node that gets resized.
@@ -325,7 +327,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(sibling.hWeight, 2)
     }
 
-    func testHeight_noVerticalAncestor_returnsFail() async {
+    @Test func testHeight_noVerticalAncestor_returnsFail() async {
         // Root is horizontal; with no vertical container present, height has nothing to resize.
         Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -336,7 +338,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 2)
     }
 
-    func testSingleChildParent_failsCleanly() async {
+    @Test func testSingleChildParent_failsCleanly() async {
         // The root has only one tiling child; dividing the diff across 0 siblings must fail.
         Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0, adaptiveWeight: 4).focusWindow(), true)
@@ -346,7 +348,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 2)
     }
 
-    func testSingleWindowSmartResizeAdjustsOnlyThatWindow() async {
+    @Test func testSingleWindowSmartResizeAdjustsOnlyThatWindow() async {
         config.singleWindowWidthRules = [SingleWindowWidthRule(minMonitorWidth: 0, widthPercent: 50)]
         let root = Workspace.get(byName: name).rootTilingContainer
         let window = TestWindow.new(id: 1, parent: root)
@@ -368,7 +370,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window.singleWindowWidthAdjustment, 0)
     }
 
-    func testSingleWindowWidthResizeClampsAndKeepsAdjustmentOnWindow() async {
+    @Test func testSingleWindowWidthResizeClampsAndKeepsAdjustmentOnWindow() async {
         config.singleWindowWidthRules = [SingleWindowWidthRule(minMonitorWidth: 0, widthPercent: 50)]
         let root = Workspace.get(byName: name).rootTilingContainer
         let window = TestWindow.new(id: 1, parent: root)
@@ -388,7 +390,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(window.singleWindowWidth(base: 960, available: 1920), 200)
     }
 
-    func testFloatingWidthKeepsCentre() async throws {
+    @Test func testFloatingWidthKeepsCentre() async throws {
         let window = TestWindow.new(id: 1, parent: globalFocus.workspace.floatingWindowsContainer, rect: Rect(topLeftX: 500, topLeftY: 300, width: 400, height: 200))
         assertTrue(window.focusWindow())
 
@@ -398,7 +400,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals(rect?.center, CGPoint(x: 700, y: 400))
     }
 
-    func testFloatingSmartScalesLongerSideKeepingAspectRatio() async throws {
+    @Test func testFloatingSmartScalesLongerSideKeepingAspectRatio() async throws {
         let window = TestWindow.new(id: 1, parent: globalFocus.workspace.floatingWindowsContainer, rect: Rect(topLeftX: 500, topLeftY: 300, width: 400, height: 200))
         assertTrue(window.focusWindow())
 
@@ -409,7 +411,7 @@ final class ResizeCommandTest: XCTestCase {
         assertEquals((try await window.getAxRect(.nonCancellable))?.size, CGSize(width: 600, height: 300))
     }
 
-    func testFloatingResizeStaysInsideMonitor() async throws {
+    @Test func testFloatingResizeStaysInsideMonitor() async throws {
         let bounds = globalFocus.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
         let window = TestWindow.new(id: 1, parent: globalFocus.workspace.floatingWindowsContainer, rect: Rect(topLeftX: bounds.topLeftX, topLeftY: bounds.topLeftY, width: 400, height: 200))
         assertTrue(window.focusWindow())

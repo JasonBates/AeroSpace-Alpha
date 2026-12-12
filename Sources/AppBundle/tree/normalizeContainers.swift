@@ -21,15 +21,12 @@ extension TilingContainer {
         if isRootContainer { // Special logic for root node to keep it always bound
             if let child = children.singleOrNil() as? TilingContainer, config.enableNormalizationFlattenContainers {
                 let mruChildren = Array(child._mruChildren)
-                changeOrientation(child.orientation)
-                layout = child.layout
                 child.unbindFromParent()
-                // Unbinding shrinks the source array, so data.index would be zero on every
-                // iteration and reverse the order. Use indices from the original snapshot.
-                for (index, grandChild) in child.children.enumerated() {
+                for grandChild in child.children {
                     let data = grandChild.unbindFromParent()
-                    grandChild.bind(to: self, adaptiveWeight: data.adaptiveWeight, index: index)
+                    grandChild.bind(to: self, adaptiveWeight: data.adaptiveWeight, index: INDEX_BIND_LAST)
                 }
+                self.copyFrom(child)
                 for grandChild in mruChildren.reversed() { grandChild.markAsMostRecentChild() }
             }
             for child in children {

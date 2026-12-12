@@ -1,10 +1,12 @@
 @testable import AppBundle
+import AppKit
 import Common
-import XCTest
+import Testing
 
 @MainActor
-final class ConfigTest: XCTestCase {
-    func testParseI3Config() {
+@Suite(.serializedGlobally)
+struct ConfigTest {
+    @Test func testParseI3Config() {
         let toml = try! String(contentsOf: projectRoot.appending(component: "docs/config-examples/i3-like-config-example.toml"), encoding: .utf8)
         let result = parseConfig(toml)
         assertEquals(result.errors, [])
@@ -14,7 +16,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.enableNormalizationOppositeOrientationForNestedContainers, false)
     }
 
-    func testEmptyConfig() {
+    @Test func testEmptyConfig() {
         let result = parseConfig("")
         assertEquals(result.errors, [])
         assertTrue(result.allowReloadConfig)
@@ -22,14 +24,14 @@ final class ConfigTest: XCTestCase {
         assertTrue(result.strWarnings.first?.starts(with: "[WARNING] The current 'config-version = 1' is outdated.") == true)
     }
 
-    func testParseDefaultConfig() {
+    @Test func testParseDefaultConfig() {
         let toml = try! String(contentsOf: projectRoot.appending(component: "docs/config-examples/default-config.toml"), encoding: .utf8)
         let result = parseConfig(toml)
         assertEquals(result.errors, [])
         assertEquals(result.warnings, [])
     }
 
-    func testConfigVersionOutOfBounds() {
+    @Test func testConfigVersionOutOfBounds() {
         let result = parseConfig(
             """
             config-version = 0
@@ -39,7 +41,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.strErrors, ["[ERROR] config-version: config-version must be in [1, 2] range"])
     }
 
-    func testConfigVersionOutdatedWarning() {
+    @Test func testConfigVersionOutdatedWarning() {
         let result = parseConfig(
             """
             config-version = 1
@@ -54,7 +56,7 @@ final class ConfigTest: XCTestCase {
         ])
     }
 
-    func testLatestConfigVersionNoWarning() {
+    @Test func testLatestConfigVersionNoWarning() {
         let result = parseConfig(
             """
             config-version = \(ConfigVersion.max)
@@ -64,7 +66,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.warnings, [])
     }
 
-    func testExecOnWorkspaceChangeDifferentTypesError() {
+    @Test func testExecOnWorkspaceChangeDifferentTypesError() {
         let errors = parseConfig(
             """
             exec-on-workspace-change = ['', 1]
@@ -73,7 +75,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, ["[ERROR] exec-on-workspace-change[1]: Expected type is \'String\'. But actual type is \'Int\'"])
     }
 
-    func testDuplicatedPersistentWorkspaces() {
+    @Test func testDuplicatedPersistentWorkspaces() {
         let errors = parseConfig(
             """
             config-version = 2
@@ -83,7 +85,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, ["[ERROR] persistent-workspaces: Contains duplicated workspace names"])
     }
 
-    func testPersistentWorkspacesAreAvailableOnlySinceVersion2() {
+    @Test func testPersistentWorkspacesAreAvailableOnlySinceVersion2() {
         let errors = parseConfig(
             """
             persistent-workspaces = ['a']
@@ -92,7 +94,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, ["[ERROR] persistent-workspaces: This config option is only available since \'config-version = 2\'"])
     }
 
-    func testWrongTypeForCommand() {
+    @Test func testWrongTypeForCommand() {
         let errors = parseConfig(
             """
             [mode.main.binding]
@@ -102,7 +104,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, ["[ERROR] mode.main.binding.alt-a[0]: Expected type is \'String\'. But actual type is \'Int\'"])
     }
 
-    func testDropBindings() {
+    @Test func testDropBindings() {
         let result = parseConfig(
             """
             mode.main.binding = {}
@@ -113,7 +115,7 @@ final class ConfigTest: XCTestCase {
         assertTrue(result.config.modes[mainModeId]?.bindings.isEmpty == true)
     }
 
-    func testParseMode() {
+    @Test func testParseMode() {
         let result = parseConfig(
             """
             [mode.main.binding]
@@ -128,7 +130,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testModesMustContainDefaultModeError() {
+    @Test func testModesMustContainDefaultModeError() {
         let result = parseConfig(
             """
             [mode.foo.binding]
@@ -142,7 +144,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.modes[mainModeId], nil)
     }
 
-    func testHotkeyParseError() {
+    @Test func testHotkeyParseError() {
         let result = parseConfig(
             """
             [mode.main.binding]
@@ -165,7 +167,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testPermanentWorkspaceNames() {
+    @Test func testPermanentWorkspaceNames() {
         let result = parseConfig(
             """
             [mode.main.binding]
@@ -179,7 +181,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.persistentWorkspaces.sorted(), ["1", "2", "3", "4"])
     }
 
-    func testUnknownTopLevelKeyParseError() {
+    @Test func testUnknownTopLevelKeyParseError() {
         let result = parseConfig(
             """
             unknownKey = true
@@ -193,7 +195,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.enableNormalizationFlattenContainers, false)
     }
 
-    func testUnknownKeyParseError() {
+    @Test func testUnknownKeyParseError() {
         let result = parseConfig(
             """
             enable-normalization-flatten-containers = false
@@ -208,7 +210,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.enableNormalizationFlattenContainers, false)
     }
 
-    func testTypeMismatch() {
+    @Test func testTypeMismatch() {
         let errors = parseConfig(
             """
             enable-normalization-flatten-containers = 'true'
@@ -220,7 +222,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testConfigParseError() {
+    @Test func testConfigParseError() {
         assertFalse(parseConfig("true").allowReloadConfig)
         assertEquals(
             parseConfig("true").strErrors,
@@ -248,23 +250,23 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testMoveWorkspaceToMonitorCommandParsing() {
-        XCTAssertTrue(parseCommand("move-workspace-to-monitor --wrap-around next").cmdOrNil?.flatten().singleOrNil() is MoveWorkspaceToMonitorCommand)
-        XCTAssertTrue(parseCommand("move-workspace-to-display --wrap-around next").cmdOrNil?.flatten().singleOrNil() is MoveWorkspaceToMonitorCommand)
+    @Test func testMoveWorkspaceToMonitorCommandParsing() {
+        #expect(parseCommand("move-workspace-to-monitor --wrap-around next").cmdOrNil?.flatten().singleOrNil() is MoveWorkspaceToMonitorCommand)
+        #expect(parseCommand("move-workspace-to-display --wrap-around next").cmdOrNil?.flatten().singleOrNil() is MoveWorkspaceToMonitorCommand)
     }
 
-    func testParseTiles() {
+    @Test func testParseTiles() {
         let command = parseCommand("layout tiles h_tiles v_tiles list h_list v_list").cmdOrNil?.flatten().singleOrNil()
-        XCTAssertTrue(command is LayoutCommand)
+        #expect(command is LayoutCommand)
         assertEquals((command as! LayoutCommand).args.toggleBetween.val, [.tiles, .h_tiles, .v_tiles, .tiles, .h_tiles, .v_tiles])
 
         guard case .help = parseCommand("layout tiles -h") else {
-            XCTFail()
+            Issue.record()
             return
         }
     }
 
-    func testSplitCommandAndFlattenContainersNormalization() {
+    @Test func testSplitCommandAndFlattenContainersNormalization() {
         let errors = parseConfig(
             """
             enable-normalization-flatten-containers = true
@@ -284,7 +286,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, [expected])
     }
 
-    func testParseWorkspaceToMonitorAssignment() {
+    @Test func testParseWorkspaceToMonitorAssignment() {
         let result = parseConfig(
             """
             [workspace-to-monitor-force-assignment]
@@ -322,7 +324,7 @@ final class ConfigTest: XCTestCase {
         assertEquals([:], defaultConfig.workspaceToMonitorForceAssignment)
     }
 
-    func testParseOnWindowDetected() {
+    @Test func testParseOnWindowDetected() {
         let result = parseConfig(
             """
             on-window-detected = [
@@ -407,7 +409,7 @@ final class ConfigTest: XCTestCase {
         ])
     }
 
-    func testParseOnWindowDetected2() {
+    @Test func testParseOnWindowDetected2() {
         let result = parseConfig(
             """
             on-window-detected = [
@@ -426,7 +428,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.errors, [])
     }
 
-    func testParseInlineTables() {
+    @Test func testParseInlineTables() {
         let errors = parseConfig(
             """
             on-window-detected = [
@@ -444,7 +446,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, [])
     }
 
-    func testTomlParser() {
+    @Test func testTomlParser() {
         // https://github.com/nikitabobko/AeroSpace/issues/1064
         let errors = parseConfig(
             """
@@ -460,7 +462,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(errors, ["[ERROR] (Line 1) Syntax error: invalid or missing key."])
     }
 
-    func testParseOnWindowDetectedRegex() {
+    @Test func testParseOnWindowDetectedRegex() {
         let result = parseConfig(
             """
             [[on-window-detected]]
@@ -473,13 +475,13 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.errors, [])
     }
 
-    func testRegex() {
+    @Test func testRegex() {
         var devNull: [String] = []
-        XCTAssertTrue("System Settings".contains(caseInsensitiveRegex: CaseInsensitiveRegex.new("settings").getOrNil(appendErrorTo: &devNull)!))
-        XCTAssertTrue(!"System Settings".contains(caseInsensitiveRegex: CaseInsensitiveRegex.new("^settings^").getOrNil(appendErrorTo: &devNull)!))
+        #expect("System Settings".contains(caseInsensitiveRegex: CaseInsensitiveRegex.new("settings").getOrNil(appendErrorTo: &devNull)!))
+        #expect(!"System Settings".contains(caseInsensitiveRegex: CaseInsensitiveRegex.new("^settings^").getOrNil(appendErrorTo: &devNull)!))
     }
 
-    func testParseSingleWindowAspectRatio() {
+    @Test func testParseSingleWindowAspectRatio() {
         let result = parseConfig(
             """
             single-window-aspect-ratio = '8:9'
@@ -495,7 +497,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(result.config.singleWindowWidth(monitorWidth: 2560, availableWidth: 2540, height: 900), 800)
     }
 
-    func testParseSingleWindowAspectRatioRejectsMalformedValues() {
+    @Test func testParseSingleWindowAspectRatioRejectsMalformedValues() {
         for value in ["16:garbage:9", "16:9:1", "nan:9", "inf:9", "16:"] {
             assertEquals(
                 parseConfig("single-window-aspect-ratio = '\(value)'").strErrors,
@@ -506,7 +508,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(parseConfig("single-window-aspect-ratio = '4:3'").config.singleWindowAspectRatio, AspectRatio(width: 4, height: 3))
     }
 
-    func testSingleWindowWidthRulesSelectByMonitorWidth() {
+    @Test func testSingleWindowWidthRulesSelectByMonitorWidth() {
         let result = parseConfig(
             """
             config-version = 2
@@ -524,7 +526,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(unmatched.config.singleWindowWidth(monitorWidth: 1512, availableWidth: 1500, height: 900), nil)
     }
 
-    func testSingleWindowWidthRulesFallBackToAspectRatio() {
+    @Test func testSingleWindowWidthRulesFallBackToAspectRatio() {
         let result = parseConfig(
             """
             single-window-width-rules = [{ min-monitor-width = 2000, width-percent = 50 }]
@@ -544,7 +546,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(withoutAspect.config.singleWindowWidth(monitorWidth: 1512, availableWidth: 1500, height: 900), nil)
     }
 
-    func testSingleWindowWidthRulesRejectInvalidEntries() {
+    @Test func testSingleWindowWidthRulesRejectInvalidEntries() {
         let result = parseConfig(
             """
             config-version = 2
@@ -559,7 +561,7 @@ final class ConfigTest: XCTestCase {
                      ["[ERROR] single-window-width-rules[0].width-percent: Expected an integer from 1 to 100"])
     }
 
-    func testParseAdaptiveLayoutScalarAndPerMonitorEnabledForms() {
+    @Test func testParseAdaptiveLayoutScalarAndPerMonitorEnabledForms() {
         let scalar = parseConfig(
             """
             [adaptive-layout]
@@ -602,7 +604,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(perMonitor.config.adaptiveLayout.minimumWindowWidthPercent, 60)
     }
 
-    func testParseAdaptiveLayoutRejectsInvalidPercentagesAndUnknownKeys() {
+    @Test func testParseAdaptiveLayoutRejectsInvalidPercentagesAndUnknownKeys() {
         assertEquals(
             parseConfig("adaptive-layout.one-column-width-percent = 0").strErrors,
             ["[ERROR] adaptive-layout.one-column-width-percent: Expected an integer from 1 to 100"],
@@ -637,7 +639,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testMinimumWindowHeightDefaultParsingAndValidation() {
+    @Test func testMinimumWindowHeightDefaultParsingAndValidation() {
         assertEquals(parseConfig("").config.minimumWindowHeight, 200)
 
         let configured = parseConfig("minimum-window-height = 275")
@@ -654,21 +656,21 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testParseHiddenWindowsOcclusionCover() {
+    @Test func testParseHiddenWindowsOcclusionCover() {
         assertEquals(parseConfig("").config.hiddenWindowsOcclusionCover, true)
         let result = parseConfig("hidden-windows-occlusion-cover = false")
         assertEquals(result.errors, [])
         assertEquals(result.config.hiddenWindowsOcclusionCover, false)
     }
 
-    func testParseRestoreLayoutOnStartup() {
+    @Test func testParseRestoreLayoutOnStartup() {
         assertEquals(parseConfig("").config.restoreLayoutOnStartup, true)
         let result = parseConfig("restore-layout-on-startup = false")
         assertEquals(result.errors, [])
         assertEquals(result.config.restoreLayoutOnStartup, false)
     }
 
-    func testParseFocusedWindowBorder() { // upstream PR #2107
+    @Test func testParseFocusedWindowBorder() { // upstream PR #2107
         let defaults = parseConfig("")
         assertEquals(defaults.errors, [])
         assertEquals(defaults.config.focusedWindowBorder, false)
@@ -693,7 +695,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(parseConfig("focused-window-border = 'yes'").strErrors, ["[ERROR] focused-window-border: Expected type is 'Bool'. But actual type is 'String'"])
     }
 
-    func testAppSpecificBorderRadiusUsesGlobalFallback() {
+    @Test func testAppSpecificBorderRadiusUsesGlobalFallback() {
         let result = parseConfig(
             """
             focused-window-border-radius = 10
@@ -712,7 +714,7 @@ final class ConfigTest: XCTestCase {
         }
     }
 
-    func testParseBorderColorHex() { // upstream PR #2107
+    @Test func testParseBorderColorHex() { // upstream PR #2107
         let argb = NSColor(argbHex: "0x80ff0000").orDie().usingColorSpace(.sRGB).orDie()
         assertEquals(argb.alphaComponent, CGFloat(0x80) / 255)
         assertEquals(argb.redComponent, 1)
@@ -724,7 +726,7 @@ final class ConfigTest: XCTestCase {
         assertNil(NSColor(argbHex: "green"))
     }
 
-    func testParseGaps() {
+    @Test func testParseGaps() {
         let result1 = parseConfig(
             """
             [gaps]
@@ -776,7 +778,7 @@ final class ConfigTest: XCTestCase {
         ])
     }
 
-    func testAfterLoginCommandDeprecation() {
+    @Test func testAfterLoginCommandDeprecation() {
         let result = parseConfig(
             """
             after-login-command = ['exec-and-forget echo hi']
@@ -796,7 +798,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(okResult.errors, [])
     }
 
-    func testOnFocusChangedAsSingleStringAndAsList() {
+    @Test func testOnFocusChangedAsSingleStringAndAsList() {
         let result = parseConfig(
             """
             on-focus-changed = 'focus left'
@@ -806,12 +808,12 @@ final class ConfigTest: XCTestCase {
         )
         assertEquals(result.errors, [])
         assertEquals(result.config.onFocusChanged.flatten().count, 1)
-        XCTAssertTrue(result.config.onFocusChanged.flatten()[0] is FocusCommand)
+        #expect(result.config.onFocusChanged.flatten()[0] is FocusCommand)
         assertEquals(result.config.onModeChanged.flatten().count, 2)
         assertEquals(result.config.onFocusedMonitorChanged.flatten().count, 1)
     }
 
-    func testOnFocusChangedTypeError() {
+    @Test func testOnFocusChangedTypeError() {
         let result = parseConfig(
             """
             on-focus-changed = 1
@@ -823,7 +825,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testParseDefaultRootContainerLayout() {
+    @Test func testParseDefaultRootContainerLayout() {
         let result = parseConfig(
             """
             default-root-container-layout = 'accordion'
@@ -851,7 +853,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testParseDefaultRootContainerOrientation() {
+    @Test func testParseDefaultRootContainerOrientation() {
         let result = parseConfig(
             """
             default-root-container-orientation = 'vertical'
@@ -871,7 +873,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testDeprecatedIndentForNestedContainers() {
+    @Test func testDeprecatedIndentForNestedContainers() {
         let errors = parseConfig(
             """
             indent-for-nested-containers-with-the-same-orientation = 30
@@ -883,7 +885,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testDeprecatedNonEmptyWorkspacesRootContainersLayoutOnStartup() {
+    @Test func testDeprecatedNonEmptyWorkspacesRootContainersLayoutOnStartup() {
         // The 'smart' value used to be accepted and is silently dropped now
         let smart = parseConfig(
             """
@@ -903,7 +905,7 @@ final class ConfigTest: XCTestCase {
         )
     }
 
-    func testOutdatedConfigVersionWarning() {
+    @Test func testOutdatedConfigVersionWarning() {
         let result = parseConfig(
             """
             config-version = 1
@@ -911,7 +913,7 @@ final class ConfigTest: XCTestCase {
         )
         assertEquals(result.errors, [])
         assertEquals(result.warnings.count, 1)
-        XCTAssertTrue(result.warnings[0].message.contains("'config-version = 1' is outdated"))
+        #expect(result.warnings[0].message.contains("'config-version = 1' is outdated"))
 
         // config-version = 2 (the current max) should not produce the outdated warning
         let v2 = parseConfig(
@@ -923,7 +925,7 @@ final class ConfigTest: XCTestCase {
         assertEquals(v2.warnings, [])
     }
 
-    func testTopLevelTypeIsNotTable() {
+    @Test func testTopLevelTypeIsNotTable() {
         // TOML arrays at the root parse as a key error, but values returning a non-table json hit the
         // preventConfigReload path. Use a doubled array-of-tables header to trigger TOML syntax failure
         // and confirm that an unparsable TOML is flagged as preventing reload.
@@ -931,7 +933,7 @@ final class ConfigTest: XCTestCase {
         assertFalse(result.allowReloadConfig)
     }
 
-    func testParseKeyMapping() {
+    @Test func testParseKeyMapping() {
         let result = parseConfig(
             """
             [key-mapping.key-notation-to-key-code]

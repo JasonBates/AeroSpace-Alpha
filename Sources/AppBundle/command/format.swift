@@ -163,6 +163,7 @@ extension FormatVar {
                 return switch f {
                     case .windowId: .success(.int(w.window.windowId.rawId))
                     case .windowNativeId: .success(w.window.nativeWindowId.map { .int($0) } ?? .null)
+                    case .windowIdNative: .success(w.window.nativeWindowId.map { .int($0) } ?? .string("NULL-WINDOW-ID"))
                     case .windowIsFullscreen: .success(.bool(w.window.isFullscreen))
                     case .windowTitle: .success(.string(w.title.orDie("Title wasn't prefetched")))
                     case .windowLayout, .windowParentContainerLayout: toLayoutResult(w: w.window)

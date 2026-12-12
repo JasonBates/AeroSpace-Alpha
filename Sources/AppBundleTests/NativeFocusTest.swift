@@ -122,11 +122,11 @@ final class NativeFocusTest: XCTestCase {
     ) {
         do {
             try body()
-            failExpectedActual("CancellationError", "no error thrown", file: file, line: line)
+            XCTFail("Expected CancellationError, no error thrown", file: file, line: line)
         } catch is CancellationError {
             // expected
         } catch {
-            failExpectedActual("CancellationError", error, file: file, line: line)
+            XCTFail("Expected CancellationError, got \(error)", file: file, line: line)
         }
     }
 }

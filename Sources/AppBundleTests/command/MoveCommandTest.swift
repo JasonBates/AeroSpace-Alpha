@@ -1,12 +1,14 @@
 @testable import AppBundle
 import Common
-import XCTest
+import Foundation
+import Testing
 
 @MainActor
-final class MoveCommandTest: XCTestCase {
-    override func setUp() async throws { setUpWorkspacesForTests() }
+@Suite(.serializedGlobally)
+struct MoveCommandTest {
+    init() { setUpWorkspacesForTests() }
 
-    func testParse() {
+    @Test func testParse() {
         assertNil(parseCommand("move --fail-if-fullscreen left").errorOrNil)
         assertNil(parseCommand("move --fail-if-macos-native-fullscreen --window-id 1 right").errorOrNil)
         assertNil(parseCommand("move --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors right").errorOrNil)
@@ -21,7 +23,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testTileBeforeMonitor_rearrangesThenTransfersInAllDirections() async {
+    @Test func testTileBeforeMonitor_rearrangesThenTransfersInAllDirections() async {
         let cases: [(CardinalDirection, Rect, Rect)] = [
             (.left, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080), Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080)),
             (.right, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080), Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080)),
@@ -49,8 +51,8 @@ final class MoveCommandTest: XCTestCase {
             let newRoot = source.rootTilingContainer
             assertEquals(tileResult.exitCode.rawValue, 0)
             assertEquals(newRoot.orientation, direction.orientation)
-            XCTAssertTrue(newRoot.children.contains { $0 === originalRoot })
-            XCTAssertTrue(moved.parent === newRoot)
+            #expect(newRoot.children.contains { $0 === originalRoot })
+            #expect(moved.parent === newRoot)
             assertEquals(moved.ownIndex(in: .all), direction.isPositive ? 1 : 0)
             assertEquals(moved.nodeWorkspace, source)
             assertEquals(globalFocus.windowOrNil, moved)
@@ -64,7 +66,7 @@ final class MoveCommandTest: XCTestCase {
         }
     }
 
-    func testTileBeforeMonitor_crossesImmediatelyWhenAloneOrAlreadyOnRootAxis() async {
+    @Test func testTileBeforeMonitor_crossesImmediatelyWhenAloneOrAlreadyOnRootAxis() async {
         for shouldBeAlone in [true, false] {
             setUpWorkspacesForTests()
             let (leftMonitor, rightMonitor) = useTwoTestMonitors()
@@ -85,12 +87,12 @@ final class MoveCommandTest: XCTestCase {
             ).cmdOrDie.run(.defaultEnv, .emptyStdin)
 
             assertEquals(result.exitCode.rawValue, 0)
-            XCTAssertTrue(source.rootTilingContainer === root)
+            #expect(source.rootTilingContainer === root)
             assertEquals(moved.nodeWorkspace, target)
         }
     }
 
-    func testTileBeforeMonitor_ignoresPendingAndEmptyBranchesWhenDecidingToTile() async {
+    @Test func testTileBeforeMonitor_ignoresPendingAndEmptyBranchesWhenDecidingToTile() async {
         let monitors = useTestMonitors([
             Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080),
             Rect(topLeftX: 0, topLeftY: 1080, width: 1920, height: 1080),
@@ -112,11 +114,11 @@ final class MoveCommandTest: XCTestCase {
         ).cmdOrDie.run(.defaultEnv, .emptyStdin)
 
         assertEquals(result.exitCode.rawValue, 0)
-        XCTAssertTrue(source.rootTilingContainer === root)
+        #expect(source.rootTilingContainer === root)
         assertEquals(active.nodeWorkspace, target)
     }
 
-    func testTileBeforeMonitor_nestedLayoutNormalizesAfterSecondMove() async {
+    @Test func testTileBeforeMonitor_nestedLayoutNormalizesAfterSecondMove() async {
         config.enableNormalizationFlattenContainers = true
         let monitors = useTestMonitors([
             Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080),
@@ -146,7 +148,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(globalFocus.windowOrNil, moved)
     }
 
-    func testTileBeforeMonitor_doesNotChangeNoNeighborBoundaryActions() async {
+    @Test func testTileBeforeMonitor_doesNotChangeNoNeighborBoundaryActions() async {
         let cases: [(String, Int32, LayoutDescription)] = [
             ("stop", 0, .h_tiles([.window(1), .window(2)])),
             ("fail", 2, .h_tiles([.window(1), .window(2)])),
@@ -170,7 +172,7 @@ final class MoveCommandTest: XCTestCase {
         }
     }
 
-    func testTileBeforeMonitor_preservesAdaptiveGeometryAndResizeBeforeTransfer() async throws {
+    @Test func testTileBeforeMonitor_preservesAdaptiveGeometryAndResizeBeforeTransfer() async throws {
         config.adaptiveLayout.enabled = .constant(true)
         let monitors = useTestMonitors([
             Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080),
@@ -197,7 +199,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals((await parseCommand("resize height +100").cmdOrDie.run(.defaultEnv, .emptyStdin)).exitCode.rawValue, 0)
         try await source.layoutWorkspace()
         let resizedHeight = try await moved.getAxRect(.nonCancellable).orDie().height
-        XCTAssertEqual(resizedHeight, initialHeight + 100, accuracy: 0.001)
+        #expect(abs(resizedHeight - (initialHeight + 100)) <= 0.001)
 
         assertEquals((await parseCommand(command).cmdOrDie.run(.defaultEnv, .emptyStdin)).exitCode.rawValue, 0)
         try await source.layoutWorkspace()
@@ -206,7 +208,7 @@ final class MoveCommandTest: XCTestCase {
         assertMoveRect(target.lastAppliedLayoutVirtualRect, x: 643.2, y: 1134, width: 633.6, height: 972)
     }
 
-    func testWrapAroundAllMonitors_onSingleMonitor() async {
+    @Test func testWrapAroundAllMonitors_onSingleMonitor() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             TestWindow.new(id: 1, parent: $0)
             TestWindow.new(id: 2, parent: $0)
@@ -225,7 +227,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(globalFocus.windowOrNil?.windowId, 3)
     }
 
-    func testWrapAroundAllMonitors_onSingleMonitorWithOppositeRootOrientation() async {
+    @Test func testWrapAroundAllMonitors_onSingleMonitorWithOppositeRootOrientation() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -249,7 +251,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(globalFocus.windowOrNil?.windowId, 1)
     }
 
-    func testWrapAroundAllMonitors_acrossTwoMonitors() async {
+    @Test func testWrapAroundAllMonitors_acrossTwoMonitors() async {
         let (leftMonitor, rightMonitor) = useTwoTestMonitors()
         let leftWorkspace = Workspace.get(byName: "left")
         let rightWorkspace = Workspace.get(byName: "right")
@@ -286,7 +288,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(globalFocus.workspace, rightWorkspace)
     }
 
-    func testWrapAroundAllMonitors_usesSameMonitorAsFocus() async {
+    @Test func testWrapAroundAllMonitors_usesSameMonitorAsFocus() async {
         for orientation in [Orientation.h, .v] {
             let positive: CardinalDirection = orientation == .h ? .right : .down
             let negative: CardinalDirection = orientation == .h ? .left : .up
@@ -328,7 +330,7 @@ final class MoveCommandTest: XCTestCase {
         }
     }
 
-    func testWrapAroundAllMonitors_doesNotStealFocusForExplicitWindow() async {
+    @Test func testWrapAroundAllMonitors_doesNotStealFocusForExplicitWindow() async {
         let (leftMonitor, rightMonitor) = useTwoTestMonitors()
         let leftWorkspace = Workspace.get(byName: "left")
         let rightWorkspace = Workspace.get(byName: "right")
@@ -351,13 +353,13 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(globalFocus.workspace, leftWorkspace)
     }
 
-    func testParseFloatingPixels() {
+    @Test func testParseFloatingPixels() {
         assertNil(parseCommand("move --floating-pixels 25 down").errorOrNil)
         assertNotNil(parseCommand("move --floating-pixels -1 down").errorOrNil)
         assertNotNil(parseCommand("move --floating-pixels nope down").errorOrNil)
     }
 
-    func testMoveFloatingWindowByPixels() async throws {
+    @Test func testMoveFloatingWindowByPixels() async throws {
         let window = TestWindow.new(
             id: 1,
             parent: Workspace.get(byName: name).floatingWindowsContainer,
@@ -377,7 +379,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(rect.height, 400)
     }
 
-    func testMoveFloatingWindowDefaultsToTenPercentOfMonitor() async throws {
+    @Test func testMoveFloatingWindowDefaultsToTenPercentOfMonitor() async throws {
         let window = TestWindow.new(
             id: 1,
             parent: Workspace.get(byName: name).floatingWindowsContainer,
@@ -395,7 +397,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(rect.topLeftY, 308)
     }
 
-    func testFailIfFullscreen() async {
+    @Test func testFailIfFullscreen() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             let window = TestWindow.new(id: 1, parent: $0)
             assertEquals(window.focusWindow(), true)
@@ -408,7 +410,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.window(1), .window(2)]))
     }
 
-    func testFailIfMacosNativeFullscreen() async {
+    @Test func testFailIfMacosNativeFullscreen() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             let window = TestWindow.new(id: 1, parent: $0)
             assertEquals(window.focusWindow(), true)
@@ -421,7 +423,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.window(1), .window(2)]))
     }
 
-    func testFailIfFullscreenAllowsRegularWindows() async {
+    @Test func testFailIfFullscreenAllowsRegularWindows() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
             TestWindow.new(id: 2, parent: $0)
@@ -432,7 +434,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.window(2), .window(1)]))
     }
 
-    func testMove_swapWindows() async {
+    @Test func testMove_swapWindows() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
             TestWindow.new(id: 2, parent: $0)
@@ -442,7 +444,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.window(2), .window(1)]))
     }
 
-    func testMove_swapWindows_skipsTombstones() async {
+    @Test func testMove_swapWindows_skipsTombstones() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
             TestWindow.new(id: 2, parent: $0).lifeStatus = .dead
@@ -456,7 +458,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.window(2), .window(1), .window(3)]))
     }
 
-    func testMoveInto_skipsTombstones() async {
+    @Test func testMoveInto_skipsTombstones() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
             TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
@@ -480,7 +482,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testMoveInto_deepTargetInsideMustBeFlattenedContainer_bindsOutsideOfIt() async {
+    @Test func testMoveInto_deepTargetInsideMustBeFlattenedContainer_bindsOutsideOfIt() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
             TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
@@ -506,7 +508,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testMoveInto_skipsMustBeFlattenedContainers() async {
+    @Test func testMoveInto_skipsMustBeFlattenedContainers() async {
         config.enableNormalizationFlattenContainers = true
 
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
@@ -526,7 +528,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.window(1), .h_tiles([.window(2), .window(3)])]))
     }
 
-    func testMoveOut_skipsMustBeFlattenedContainers() async {
+    @Test func testMoveOut_skipsMustBeFlattenedContainers() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             TestWindow.new(id: 1, parent: $0)
             // Same orientation as the root. Without tombstones it would have been flattened
@@ -551,7 +553,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testMoveOut_whenOnlyTombstoneSiblings() async {
+    @Test func testMoveOut_whenOnlyTombstoneSiblings() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
                 assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -564,7 +566,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(root.layoutDescription, .h_tiles([.v_tiles([.window(2)]), .window(1), .window(3)]))
     }
 
-    func testMoveInto_findTopMostContainerWithRightOrientation() async {
+    @Test func testMoveInto_findTopMostContainerWithRightOrientation() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             TestWindow.new(id: 0, parent: $0)
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -590,7 +592,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testMove_mru() async {
+    @Test func testMove_mru() async {
         var window3: Window!
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             TestWindow.new(id: 0, parent: $0)
@@ -622,7 +624,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testSwap_preserveWeight() async {
+    @Test func testSwap_preserveWeight() async {
         let root = Workspace.get(byName: name).rootTilingContainer
         let window1 = TestWindow.new(id: 1, parent: root, adaptiveWeight: 1)
         let window2 = TestWindow.new(id: 2, parent: root, adaptiveWeight: 2)
@@ -633,7 +635,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(window1.hWeight, 1)
     }
 
-    func testMoveIn_newWeight() async {
+    @Test func testMoveIn_newWeight() async {
         var window1: Window!
         var window2: Window!
         Workspace.get(byName: name).rootTilingContainer.apply {
@@ -652,7 +654,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(window1.hWeight, 1)
     }
 
-    func testCreateImplicitContainer() async {
+    @Test func testCreateImplicitContainer() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             TestWindow.new(id: 1, parent: $0)
@@ -673,7 +675,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 0)
     }
 
-    func testStop_onRootNode() async {
+    @Test func testStop_onRootNode() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -691,7 +693,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 0)
     }
 
-    func testStop_onRootNode_withOppositeOrientation() async {
+    @Test func testStop_onRootNode_withOppositeOrientation() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -709,7 +711,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 0)
     }
 
-    func testStop_onRootNode_whenNoBoundary() async {
+    @Test func testStop_onRootNode_whenNoBoundary() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             TestWindow.new(id: 1, parent: $0)
@@ -727,7 +729,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 0)
     }
 
-    func testStop_onInnerNode() async {
+    @Test func testStop_onInnerNode() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             TestWindow.new(id: 1, parent: $0)
@@ -747,7 +749,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 0)
     }
 
-    func testFail() async {
+    @Test func testFail() async {
         let workspace = Workspace.get(byName: name)
         workspace.rootTilingContainer.apply {
             assertEquals(TestWindow.new(id: 1, parent: $0).focusWindow(), true)
@@ -765,7 +767,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(result.exitCode.rawValue, 2)
     }
 
-    func testMoveOut() async {
+    @Test func testMoveOut() async {
         let root = Workspace.get(byName: name).rootTilingContainer.apply {
             TestWindow.new(id: 1, parent: $0)
             TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
@@ -789,7 +791,7 @@ final class MoveCommandTest: XCTestCase {
         )
     }
 
-    func testMoveOutWithNormalization_right() async {
+    @Test func testMoveOutWithNormalization_right() async {
         config.enableNormalizationFlattenContainers = true
 
         let workspace = Workspace.get(byName: name).apply {
@@ -808,7 +810,7 @@ final class MoveCommandTest: XCTestCase {
         assertEquals(globalFocus.windowOrNil?.windowId, 2)
     }
 
-    func testMoveOutWithNormalization_left() async {
+    @Test func testMoveOutWithNormalization_left() async {
         config.enableNormalizationFlattenContainers = true
 
         let workspace = Workspace.get(byName: name).apply {
@@ -866,17 +868,16 @@ private func assertMoveRect(
     y: CGFloat,
     width: CGFloat,
     height: CGFloat,
-    file: StaticString = #filePath,
-    line: UInt = #line,
+    sourceLocation: SourceLocation = #_sourceLocation,
 ) {
     guard let actual else {
-        XCTFail("Expected a rect", file: file, line: line)
+        Issue.record(Comment(rawValue: "Expected a rect"), sourceLocation: sourceLocation)
         return
     }
-    XCTAssertEqual(actual.topLeftX, x, accuracy: 0.001, file: file, line: line)
-    XCTAssertEqual(actual.topLeftY, y, accuracy: 0.001, file: file, line: line)
-    XCTAssertEqual(actual.width, width, accuracy: 0.001, file: file, line: line)
-    XCTAssertEqual(actual.height, height, accuracy: 0.001, file: file, line: line)
+    #expect(abs(actual.topLeftX - (x)) <= 0.001, sourceLocation: sourceLocation)
+    #expect(abs(actual.topLeftY - (y)) <= 0.001, sourceLocation: sourceLocation)
+    #expect(abs(actual.width - (width)) <= 0.001, sourceLocation: sourceLocation)
+    #expect(abs(actual.height - (height)) <= 0.001, sourceLocation: sourceLocation)
 }
 
 extension TreeNode {
