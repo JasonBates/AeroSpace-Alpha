@@ -5,15 +5,6 @@ import Foundation
 import HotKey
 import Testing
 
-let projectRoot: URL = {
-    var url = URL(filePath: #filePath).absoluteURL
-    check(FileManager.default.fileExists(atPath: url.path))
-    while !FileManager.default.fileExists(atPath: url.appending(component: ".git").path) {
-        url.deleteLastPathComponent()
-    }
-    return url
-}()
-
 var name: String { Test.current.orDie().name }
 
 extension Trait where Self == SerializedGloballyTrait {

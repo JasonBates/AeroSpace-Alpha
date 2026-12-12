@@ -3,14 +3,11 @@ import Common
 import HotKey
 import OrderedCollections
 
+// Resolve fixtures from Sources/AppBundle/config even when a source archive has no Git metadata.
+let projectRoot = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../..").standardizedFileURL
+
 func getDefaultConfigUrlFromProject() -> URL {
-    var url = URL(filePath: #filePath)
-    check(FileManager.default.fileExists(atPath: url.path))
-    while !FileManager.default.fileExists(atPath: url.appending(component: ".git").path) {
-        url.deleteLastPathComponent()
-    }
-    let projectRoot: URL = url
-    return projectRoot.appending(component: "docs/config-examples/default-config.toml")
+    projectRoot.appending(path: "docs/config-examples/default-config.toml")
 }
 
 var defaultConfigUrl: URL {
