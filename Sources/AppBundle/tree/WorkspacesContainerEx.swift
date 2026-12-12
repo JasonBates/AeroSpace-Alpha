@@ -57,7 +57,7 @@ extension WorkspacesContainer {
         .orDie("Can't create empty workspace")
 }
 
-@MainActor private func isValidAssignment(workspace: Workspace, point: Point) -> Bool {
+@MainActor func isValidAssignment(workspace: Workspace, point: Point) -> Bool {
     switch workspace.forceAssignedMonitorInfo {
         case let forceAssigned? where forceAssigned.rect.topLeftCorner != point: false
         default: true

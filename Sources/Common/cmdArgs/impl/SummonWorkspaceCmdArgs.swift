@@ -5,6 +5,7 @@ public struct SummonWorkspaceCmdArgs: CmdArgs {
         kind: .summonWorkspace,
         help: summon_workspace_help_generated,
         flags: [
+            "--when-visible": singleValueSubArgParser(\.whenVisible, "<action>") { parseEnum($0, WhenVisible.self) },
             "--fail-if-noop": trueBoolFlag(\.failIfNoop),
         ],
         posArgs: [
@@ -15,6 +16,11 @@ public struct SummonWorkspaceCmdArgs: CmdArgs {
 
     public var target: Lateinit<WorkspaceName> = .uninitialized
     public var failIfNoop: Bool = false
+    public var whenVisible: WhenVisible? = nil
+
+    public enum WhenVisible: String, CaseIterable, Sendable {
+        case move, focus, swap
+    }
 }
 
 private func parseWorkspaceName(i: PosArgParserInput) -> ParsedCliArgs<WorkspaceName> {

@@ -9,7 +9,8 @@ include::util/man-attributes.adoc[]
 == Synopsis
 [verse]
 // tag::synopsis[]
-aerospace summon-workspace [-h|--help] [--fail-if-noop] [--] <workspace>
+aerospace summon-workspace [-h|--help] [--fail-if-noop] [--when-visible <action>]
+                           [--] <workspace>
 
 // end::synopsis[]
 
@@ -17,17 +18,21 @@ aerospace summon-workspace [-h|--help] [--fail-if-noop] [--] <workspace>
 == Description
 
 // tag::body[]
-{manpurpose}
-The moved workspace becomes focused.
-The behavior is identical to Xmonad.
-
-The command makes sense only in multi-monitor setup.
-In single monitor setup the command is identical to `workspace` command.
+Bring the requested workspace to the focused monitor and focus it.
+If it is already visible on a different monitor, `--when-visible` controls what happens.
+On a single monitor this behaves like `workspace`.
 
 // =========================================================== Options
 include::./util/conditional-options-header.adoc[]
 
 -h, --help:: Print help
+--when-visible <action>::
+Choose what happens when the requested workspace is visible on another monitor. +
+`move` (default) brings it here and selects a replacement workspace on the other monitor. +
+`focus` switches focus to it on the other monitor, leaving both workspaces in place. +
+`swap` exchanges the two visible workspaces and keeps focus on the original monitor.
+If a forced monitor assignment blocks either move, both workspaces stay in place and the command fails.
+
 --fail-if-noop:: Exit with non-zero exit code if the workspace is already visible on the focused monitor.
 
 // =========================================================== Arguments
