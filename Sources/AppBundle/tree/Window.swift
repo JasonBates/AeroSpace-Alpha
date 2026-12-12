@@ -123,7 +123,7 @@ open class Window: TreeNode, Hashable {
             else { return }
             retryTiledFrame = true
             if !isUnitTest && currentlyManipulatedWithMouseWindowId == nil {
-                scheduleCancellableCompleteRefreshSession(.ax("frameWriteRejected"))
+                scheduleCancellableCompleteRefreshSession(.ax("frameWriteRejected"), request: .retry)
             }
         }
     }

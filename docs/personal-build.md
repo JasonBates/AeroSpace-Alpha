@@ -442,6 +442,27 @@ With these, a rule can open a window floating, sized and centred:
     run = ['layout floating', 'resize smart 1600', 'center']
 ```
 
+## December 2026 candidate based on upstream 0.22.1-Beta
+
+Alpha keeps its logical `window-id` for commands and saved placements. The
+`experimental-native-tabs` setting defaults to true in Alpha. Set it to false
+and restart to stop transferring that ID between tabs. The setting leaves
+logical IDs in place for all windows. Both `window-native-id` and the upstream
+`window-id-native` report the current macOS ID. When unavailable, the former
+returns JSON null and the latter returns the string `NULL-WINDOW-ID`.
+
+A new full refresh waits for the previous one to stop. During a burst of
+events only the latest request waits in the queue. A retry can share that
+request without cancelling it. A tile gets one retry if macOS rejects the
+position or final size. A change of tab or a newer frame invalidates a late
+failure. An app that reports success while ignoring a move can still leave
+its window misplaced.
+
+Startup keeps the normal macOS Accessibility timeout until the saved layout
+has been restored. After that, Alpha waits up to one second per request.
+When quitting, Alpha waits up to half a second per window operation and
+three seconds across the restoration pass. A slow app can miss restoration.
+
 ## November 2026 window identity migration
 
 The migration through upstream [`c960a8ac`](https://github.com/nikitabobko/AeroSpace/commit/c960a8ac)

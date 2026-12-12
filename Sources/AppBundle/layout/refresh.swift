@@ -2,7 +2,8 @@ import AppKit
 import Common
 
 @MainActor
-private(set) var activeRefreshTask: Task<(), any Error>? = nil
+private let refreshScheduler = RefreshScheduler()
+@MainActor var activeRefreshTask: Task<Void, Never>? { refreshScheduler.active }
 
 @MainActor
 private var refreshRetry = RefreshRetryState()
@@ -107,19 +108,16 @@ func scheduleEnumerationRetry(_ cause: RefreshRetryCause) {
 
 @MainActor
 private func startEnumerationRetrySession() {
-    scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"))
+    scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"), request: .retry)
 }
 
 @MainActor
 func scheduleCancellableCompleteRefreshSession(
     _ event: RefreshSessionEvent,
     optimisticallyPreLayoutWorkspaces: Bool = false,
+    request: RefreshScheduler.Request = .event,
 ) {
-    activeRefreshTask?.cancel()
-    let prev = activeRefreshTask
-    activeRefreshTask = Task.startUnstructured { @MainActor in
-        _ = await prev?.result
-        try checkCancellation(.cancellable)
+    refreshScheduler.schedule(request) {
         await runHeavyCompleteRefreshSession(
             event,
             assumeCancellable: true,
