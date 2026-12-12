@@ -125,6 +125,10 @@ check-dylibs .release/aerospace "$expected_cli_dylibs"
 
 check-universal-binary .release/AeroSpace.app/Contents/MacOS/AeroSpace
 check-universal-binary .release/aerospace
+# A universal app still needs a native slice in its embedded Swift runtime.
+for arch in arm64 x86_64; do
+    xcrun lipo .release/AeroSpace.app/Contents/Frameworks/libswiftCompatibilitySpan.dylib -verify_arch "$arch"
+done
 
 check-deployment-target .release/AeroSpace.app/Contents/MacOS/AeroSpace
 check-deployment-target .release/aerospace
