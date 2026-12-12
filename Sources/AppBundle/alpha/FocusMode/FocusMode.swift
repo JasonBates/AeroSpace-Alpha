@@ -43,10 +43,17 @@ final class FocusMode {
         if isActive { stop() } else { revision += 1 }
     }
 
-    /// Called before every layout, so focus changes and closed windows cannot leave a stale cutout.
-    func syncWithFocus() async {
+    func followsFocus(from source: Workspace, direction: CardinalDirection) -> Bool {
+        guard let target else { return false }
+        return !target.stayOnMonitor && direction.orientation == .h && source.name == target.workspaceName && source.isVisible
+    }
+
+    /// Only an explicit horizontal focus command can carry the overlay to a different workspace.
+    /// Normal layout refreshes still end the mode on workspace switches.
+    func syncWithFocus(allowMonitorCrossing: Bool = false) async {
         guard let target else { return }
-        guard globalFocus.workspace.name == target.workspaceName,
+        let workspace = globalFocus.workspace
+        guard workspace.name == target.workspaceName || (allowMonitorCrossing && workspace.isVisible),
               let window = globalFocus.windowOrNil,
               window.isFloating || window.parent is TilingContainer
         else {
@@ -59,9 +66,9 @@ final class FocusMode {
             return
         }
         let request = revision
-        let next = await capture(window, workspace: globalFocus.workspace, stayOnMonitor: target.stayOnMonitor)
+        let next = await capture(window, workspace: workspace, stayOnMonitor: target.stayOnMonitor)
         guard revision == request else { return }
-        guard let next, next.workspaceName == target.workspaceName else {
+        guard let next else {
             stop()
             return
         }

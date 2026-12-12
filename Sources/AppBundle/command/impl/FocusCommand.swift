@@ -16,12 +16,17 @@ struct FocusCommand: Command {
         }
         // todo bug: floating windows break mru
         let floatingWindows = args.floatingAsTiling ? await makeFloatingWindowsSeenAsTiling(workspace: target.workspace) : []
-        defer {
-            if args.floatingAsTiling {
-                restoreFloatingWindows(floatingWindows: floatingWindows, workspace: target.workspace)
-            }
+        let result = _run(target, io)
+        if args.floatingAsTiling {
+            restoreFloatingWindows(floatingWindows: floatingWindows, workspace: target.workspace)
         }
-        return _run(target, io)
+        if result == .succ, case .direction(let direction) = args.target,
+           target.workspace !== globalFocus.workspace,
+           FocusMode.shared.followsFocus(from: target.workspace, direction: direction)
+        {
+            await FocusMode.shared.syncWithFocus(allowMonitorCrossing: true)
+        }
+        return result
     }
 
     @MainActor private func _run(_ target: LiveFocus, _ io: CmdIo) -> BinaryExitCode {
@@ -90,7 +95,14 @@ struct FocusCommand: Command {
             }
 
             if let targetMonitor = monitors.getOrNil(atIndex: index) {
-                return .from(bool: targetMonitor.visibleWorkspace.focusWorkspace())
+                let destination = targetMonitor.visibleWorkspace
+                // Enter from the near edge so walking across displays cannot skip tiles.
+                if FocusMode.shared.followsFocus(from: target.workspace, direction: direction),
+                   let edge = destination.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
+                {
+                    return .from(bool: edge.focusWindow())
+                }
+                return .from(bool: destination.focusWorkspace())
             } else {
                 guard let wrapped = monitors.get(wrappingIndex: index) else { return .fail(io.err(bugPrompt("\(index) \(monitors)"))) }
                 return hitAllMonitorsOuterFrameBoundaries(target, io, args, direction, wrapped)
