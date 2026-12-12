@@ -17,6 +17,8 @@ struct PersistedLayout: Codable, Equatable {
     static let currentVersion = 1
     var version: Int = PersistedLayout.currentVersion
     var monitors: [PersistedMonitor]
+    /// Windows still missing after one restart. Keep no obsolete monitor geometry or tile weights.
+    fileprivate var deferred: [PersistedWindowIdentity: PendingPlacement]?
 
     var windowCount: Int { monitors.flatMap(\.workspaces).map(\.allWindowIds.count).reduce(0, +) }
 }
@@ -191,7 +193,7 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
     var present: [PersistedWindowIdentity: Window] = [:]
     let placements = pendingPlacements(of: layout)
     for window in windows {
-        guard let id = persistedIdentity(of: window), let placement = placements[id], window.isRestorableNow else { continue }
+        guard let id = persistedIdentity(of: window), let placement = placements[id] ?? layout.deferred?[id], window.isRestorableNow else { continue }
         window.singleWindowWidthAdjustment = placement.singleWindowWidthAdjustment
         present[id] = window
     }
@@ -256,6 +258,10 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
             _ = monitorInfo?.setVisibleWorkspace(Workspace.get(byName: monitor.visibleWorkspace))
         }
     }
+    // A deferred window may already have arrived in the startup enumeration.
+    for (id, placement) in layout.deferred ?? [:] where placements[id] == nil {
+        try await present[id]?.restorePlacement(placement)
+    }
     if let focusedWindow, restoredWindows.contains(ObjectIdentifier(focusedWindow)) {
         _ = focusedWindow.focusWindow()
     }
@@ -313,7 +319,7 @@ extension Window {
 
 // MARK: - Startup, late windows and saving
 
-private struct PendingPlacement {
+private struct PendingPlacement: Codable, Equatable {
     let workspace: String
     let isFloating: Bool
     let singleWindowWidthAdjustment: Double
@@ -321,8 +327,8 @@ private struct PendingPlacement {
 
 /// The layout read at startup. nil once it has been applied
 @MainActor private var layoutToRestore: PersistedLayout? = nil
-/// Saved windows that have not turned up yet: on another macOS Space, or in an app that was slow to answer
-@MainActor private var pendingPlacements: [PersistedWindowIdentity: PendingPlacement] = [:]
+/// A window on another macOS Space or in a slow app may not appear until after another restart.
+@MainActor private var unresolved = UnresolvedPlacements(nil)
 /// Saving waits for the startup restore. Otherwise the first refresh would overwrite the saved layout with the
 /// one the restart scattered
 @MainActor private var isSavingArmed = false
@@ -352,7 +358,34 @@ private var persistedLayoutUrl: URL {
           layout.version == PersistedLayout.currentVersion
     else { return }
     layoutToRestore = layout
-    pendingPlacements = pendingPlacements(of: layout)
+    unresolved = UnresolvedPlacements(layout)
+}
+
+private struct UnresolvedPlacements {
+    private var fromTree: [PersistedWindowIdentity: PendingPlacement]
+    private var deferred: [PersistedWindowIdentity: PendingPlacement]
+
+    init(_ layout: PersistedLayout?) {
+        fromTree = layout.map(pendingPlacements(of:)) ?? [:]
+        deferred = layout?.deferred ?? [:]
+    }
+
+    var isEmpty: Bool { fromTree.isEmpty && deferred.isEmpty }
+
+    @discardableResult
+    mutating func take(_ id: PersistedWindowIdentity) -> PendingPlacement? {
+        let previous = deferred.removeValue(forKey: id)
+        return fromTree.removeValue(forKey: id) ?? previous
+    }
+
+    mutating func carryForward(into layout: inout PersistedLayout) {
+        // Only carry placements from an actual tree, never those already given an extra restart.
+        if fromTree.isEmpty { return }
+        let detected = Set(layout.monitors.flatMap(\.workspaces).flatMap(\.allWindowIds).map(\.nativeWindowId))
+        // An ID now owned by another process is no longer missing.
+        fromTree = fromTree.filter { !detected.contains($0.key.nativeWindowId) }
+        if !fromTree.isEmpty { layout.deferred = fromTree }
+    }
 }
 
 private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowIdentity: PendingPlacement] {
@@ -376,7 +409,7 @@ private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowId
     layoutToRestore = nil
     let windows = MacWindow.allWindows
     let restored = (try? await applyPersistedLayout(layout, to: windows)) ?? []
-    for id in restored { pendingPlacements.removeValue(forKey: id) }
+    for id in restored { unresolved.take(id) }
     // 'on-window-detected' was skipped for every window the saved layout knows. Listeners still hear of them,
     // with the workspace they ended up on
     for window in windows where awaitingAnnouncement.remove(window.windowId) != nil {
@@ -388,23 +421,30 @@ private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowId
 /// A window that existed before the restart is not a new window: it goes back to its workspace and
 /// 'on-window-detected' doesn't run for it. Returns false for every other window
 @MainActor func restorePersistedPlacementIfNeeded(newlyDetectedWindow window: Window) async throws -> Bool {
-    if pendingPlacements.isEmpty { return false }
-    guard let id = persistedIdentity(of: window), let placement = pendingPlacements[id] else { return false }
+    if unresolved.isEmpty { return false }
+    guard let id = persistedIdentity(of: window), let placement = unresolved.take(id) else { return false }
     if layoutToRestore != nil { // Startup: restorePersistedLayoutAtStartup places it, tree and all
         awaitingAnnouncement.insert(window.windowId)
         return true
     }
     guard window.parent is TilingContainer || window.parent is FloatingWindowsContainer else { return false }
-    pendingPlacements.removeValue(forKey: id)
     window.singleWindowWidthAdjustment = placement.singleWindowWidthAdjustment
-    let workspace = Workspace.get(byName: placement.workspace)
-    if placement.isFloating {
-        window.bindAsFloatingWindow(to: workspace)
-    } else {
-        _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
-    }
+    try await window.restorePlacement(placement)
     announceDetectedWindow(window)
     return true
+}
+
+extension Window {
+    @MainActor fileprivate func restorePlacement(_ placement: PendingPlacement) async throws {
+        let workspace = Workspace.get(byName: placement.workspace)
+        if isParkedNow {
+            repark(on: workspace, wasFloating: placement.isFloating)
+        } else if placement.isFloating {
+            bindAsFloatingWindow(to: workspace)
+        } else {
+            _ = try await relayoutWindow(on: workspace, .cancellable, forceTile: true)
+        }
+    }
 }
 
 /// Call when a refresh has finished
@@ -417,9 +457,11 @@ private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowId
 
 @MainActor func savePersistedLayoutIfChanged(to url: URL) {
     guard isSavingArmed else { return }
-    let layout = capturePersistedLayout()
+    var layout = capturePersistedLayout()
     // An empty layout restores nothing, and windows also vanish for reasons other than being closed
-    if layout.windowCount == 0 || layout == lastSavedLayout { return }
+    if layout.windowCount == 0 { return }
+    unresolved.carryForward(into: &layout)
+    if layout == lastSavedLayout { return }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     guard let data = try? encoder.encode(layout) else { return }
@@ -434,7 +476,7 @@ private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowId
 
 @MainActor func resetPersistedLayoutStateForTests(pending layout: PersistedLayout? = nil) {
     layoutToRestore = nil
-    pendingPlacements = layout.map(pendingPlacements(of:)) ?? [:]
+    unresolved = UnresolvedPlacements(layout)
     isSavingArmed = false
     lastSavedLayout = nil
     awaitingAnnouncement = []

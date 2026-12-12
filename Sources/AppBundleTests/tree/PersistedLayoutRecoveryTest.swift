@@ -197,4 +197,101 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         XCTAssertEqual(returning.nodeWorkspace?.name, "remote")
         XCTAssertEqual(returning.singleWindowWidthAdjustment, 300)
     }
+
+    private func saveWindowAndRestart() async {
+        let original = tile(1, on: Workspace.get(byName: "remote"))
+        original.singleWindowWidthAdjustment = 300
+        _ = await restorePersistedLayoutAtStartup()
+        savePersistedLayoutIfChanged(to: url)
+        setUpWorkspacesForTests()
+        loadPersistedLayout(from: url)
+        _ = await restorePersistedLayoutAtStartup()
+    }
+
+    func testDeferredWindowInStartupEnumerationDoesNotRestoreOldDisplayOrTile() async throws {
+        let displays = lifecycleMonitors(2)
+        setMonitorInfosForTests(displays)
+        let home = Workspace.get(byName: "remote")
+        XCTAssertTrue(displays[1].setVisibleWorkspace(home))
+        let original = tile(1, on: home)
+        original.bindAsFloatingWindow(to: home)
+        original.singleWindowWidthAdjustment = -130
+        _ = await restorePersistedLayoutAtStartup()
+        savePersistedLayoutIfChanged(to: url)
+
+        setUpWorkspacesForTests()
+        loadPersistedLayout(from: url)
+        _ = await restorePersistedLayoutAtStartup()
+        _ = tile(2, on: globalFocus.workspace)
+        savePersistedLayoutIfChanged(to: url)
+        let saved = try JSONDecoder().decode(PersistedLayout.self, from: Data(contentsOf: url))
+        XCTAssertEqual(saved.monitors.count, 1)
+        XCTAssertEqual(saved.windowCount, 1)
+
+        setUpWorkspacesForTests()
+        let visible = tile(2, on: globalFocus.workspace)
+        let restored = tile(1, on: globalFocus.workspace)
+        XCTAssertTrue(restored.focusWindow())
+        let placed = try await applyPersistedLayout(saved, to: [visible, restored])
+        XCTAssertEqual(placed.count, 2)
+        XCTAssertTrue(restored.isFloating)
+        XCTAssertEqual(restored.nodeWorkspace?.name, "remote")
+        XCTAssertEqual(restored.singleWindowWidthAdjustment, -130)
+        XCTAssertTrue(globalFocus.windowOrNil === restored)
+        XCTAssertTrue(globalFocus.workspace.isVisible)
+        XCTAssertEqual(capturePersistedLayout().windowCount, 2)
+    }
+
+    func testMissingWindowExpiresAfterOneExtraRestartEvenWithMultipleSaves() async throws {
+        await saveWindowAndRestart()
+        for _ in 0 ..< 2 {
+            let other = tile(2, on: globalFocus.workspace)
+            for adjustment: CGFloat in [10, 20, 30] {
+                other.singleWindowWidthAdjustment = adjustment
+                savePersistedLayoutIfChanged(to: url)
+            }
+            setUpWorkspacesForTests()
+            loadPersistedLayout(from: url)
+            _ = await restorePersistedLayoutAtStartup()
+        }
+        let expired = tile(1, on: globalFocus.workspace)
+        assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: expired))
+        XCTAssertEqual(expired.singleWindowWidthAdjustment, 0)
+    }
+
+    func testNormallyClosedWindowIsNotDeferred() async throws {
+        await saveWindowAndRestart()
+        let closed = tile(1, on: globalFocus.workspace)
+        assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: closed))
+        _ = tile(2, on: globalFocus.workspace)
+        savePersistedLayoutIfChanged(to: url)
+        closed.unbindFromParent()
+        savePersistedLayoutIfChanged(to: url)
+
+        setUpWorkspacesForTests()
+        loadPersistedLayout(from: url)
+        _ = await restorePersistedLayoutAtStartup()
+        let reused = tile(1, on: globalFocus.workspace)
+        assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: reused))
+        XCTAssertEqual(reused.singleWindowWidthAdjustment, 0)
+    }
+
+    func testNativeIDReassignedToAnotherOwnerInvalidatesPendingPlacement() async throws {
+        await saveWindowAndRestart()
+        let replacement = tile(1, on: globalFocus.workspace, app: TestApp(pid: 42))
+        assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: replacement))
+        replacement.singleWindowWidthAdjustment = 75
+        savePersistedLayoutIfChanged(to: url)
+
+        setUpWorkspacesForTests()
+        loadPersistedLayout(from: url)
+        _ = await restorePersistedLayoutAtStartup()
+        let obsolete = tile(1, on: globalFocus.workspace)
+        assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: obsolete))
+        XCTAssertEqual(obsolete.singleWindowWidthAdjustment, 0)
+        let current = tile(2, on: globalFocus.workspace, app: TestApp(pid: 42))
+        current.nativeWindowIdForTest = 1
+        assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: current))
+        XCTAssertEqual(current.singleWindowWidthAdjustment, 75)
+    }
 }
