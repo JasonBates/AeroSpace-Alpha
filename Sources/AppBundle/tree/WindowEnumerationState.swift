@@ -3,10 +3,11 @@ import CoreGraphics
 
 struct MacAppRefreshResult: Sendable {
     let windows: [OpaqueWindowId: WindowLifeStatus]
-    /// An AX timeout leaves enumeration incomplete; retry without treating it as closure or a tab swap.
+    /// An incomplete observation cannot prove a new window or tab swap.
     let incomplete: Bool
+    let shouldRetry: Bool
 
-    static let empty = MacAppRefreshResult(windows: [:], incomplete: false)
+    static let empty = MacAppRefreshResult(windows: [:], incomplete: false, shouldRetry: false)
 }
 
 /// Tracks the enumerated windows that aren't tracked yet. A window whose native tab fingerprint couldn't be read
@@ -23,11 +24,60 @@ func registerEnumeratedWindows<Element>(
     return fingerprintPending
 }
 
+/// The previous background tab can regain focus before the next AXWindows list catches up.
+/// Keep its AX element for the normal liveness check instead of mistaking pruning for closure.
+func windowsAfterTabPruning<T>(_ windows: [UInt32: T], pruning: Set<UInt32>, pendingFocus: UInt32?) -> [UInt32: T] {
+    windows.filter { $0.key == pendingFocus || !pruning.contains($0.key) }
+}
+
+enum WindowListRead {
+    case complete, unavailable, timedOut
+
+    /// A failed list cannot prove that responding windows became invisible. A successful
+    /// empty list can, as can a locked session where the worker deliberately skips AX checks.
+    static func observe(
+        tracked: some Collection<UInt32>,
+        enumerated: Set<UInt32>?,
+        previous: [UInt32: WindowLifeStatus],
+        unresponsive: Bool,
+        locked: Bool,
+    ) -> (statuses: [UInt32: WindowLifeStatus], read: WindowListRead) {
+        let read: WindowListRead = if unresponsive {
+            .timedOut
+        } else if enumerated == nil && !locked && !tracked.isEmpty {
+            .unavailable
+        } else {
+            .complete
+        }
+        let statuses = tracked.associate { id in
+            retainedWindowLifeStatus(previously: previous[id], isEnumerated: enumerated?.contains(id) == true, incomplete: read != .complete)
+        }
+        return (statuses, read)
+    }
+}
+
 struct WindowEnumerationState {
     // Visibility survives AX timeouts even if native tab matching is off or temporarily deferred.
     private(set) var lastStatuses: [UInt32: WindowLifeStatus] = [:]
     private var tabBaseline: [UInt32: WindowLifeStatus] = [:]
     var pendingFocus: UInt32?
+    private var retriedUnavailableList = false
+
+    mutating func result(windows: [OpaqueWindowId: WindowLifeStatus], read: WindowListRead) -> MacAppRefreshResult {
+        // Some apps never support AXWindows. Retry a lost list once after a known snapshot,
+        // then wait for another event. Actual timeouts retain their normal retry backoff.
+        let shouldRetry: Bool
+        switch read {
+            case .complete:
+                retriedUnavailableList = false
+                shouldRetry = pendingFocus != nil
+            case .unavailable:
+                shouldRetry = !retriedUnavailableList && !lastStatuses.isEmpty
+                retriedUnavailableList = true
+            case .timedOut: shouldRetry = true
+        }
+        return MacAppRefreshResult(windows: windows, incomplete: read != .complete || pendingFocus != nil, shouldRetry: shouldRetry)
+    }
 
     mutating func record(
         _ statuses: inout [UInt32: WindowLifeStatus],

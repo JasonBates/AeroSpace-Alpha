@@ -25,6 +25,7 @@ final class WindowEnumerationOrderingTest: XCTestCase {
         fingerprintPending: Set<UInt32> = [],
         mouseDown: Bool = false,
     ) -> [UInt32: WindowLifeStatus] {
+        let hadIndependentWindow = mapping.forward[independent] != nil
         var statuses = snapshot
         let pending = state.pendingFocus
         let candidate = state.record(
@@ -44,8 +45,10 @@ final class WindowEnumerationOrderingTest: XCTestCase {
             )
             XCTAssertEqual(remapped, logical)
         }
-        XCTAssertEqual(mapping.forward[independent], 9)
-        XCTAssertEqual(mapping.backward[9], independent)
+        if hadIndependentWindow {
+            XCTAssertEqual(mapping.forward[independent], 9)
+            XCTAssertEqual(mapping.backward[9], independent)
+        }
         return statuses
     }
 
@@ -149,6 +152,73 @@ final class WindowEnumerationOrderingTest: XCTestCase {
             XCTAssertNil(state.pendingFocus)
             observe([next: .alive, 9: .alive])
             current = next
+        }
+    }
+
+    func testFailedListPreservesTheSwapAndOnlyRetriesOncePerLoss() {
+        start()
+        for attempt in 1 ... 3 {
+            let lost = WindowListRead.observe(
+                tracked: [1, 9], enumerated: nil, previous: state.lastStatuses, unresponsive: false, locked: false,
+            )
+            XCTAssertEqual(lost.statuses, [1: .alive, 9: .alive])
+            observe(lost.statuses, incomplete: lost.read != .complete)
+            let result = state.result(windows: [:], read: lost.read)
+            XCTAssertTrue(result.incomplete)
+            XCTAssertEqual(result.shouldRetry, attempt == 1)
+        }
+        observe([1: .invisible, 2: .alive, 9: .alive])
+        XCTAssertEqual(mapping.forward[logical], 2)
+        XCTAssertFalse(state.result(windows: [:], read: .complete).shouldRetry)
+        XCTAssertTrue(state.result(windows: [:], read: .unavailable).shouldRetry)
+    }
+
+    func testImmediateReverseSwapKeepsOnlyTheRefocusedTabDuringPruning() {
+        start()
+        observe([1: .invisible, 2: .alive, 9: .alive])
+        XCTAssertEqual(mapping.forward[logical], 2)
+        state.pendingFocus = 1
+        let tracked = windowsAfterTabPruning([1: "a", 2: "b", 3: "c", 9: "other"], pruning: [1, 3], pendingFocus: state.pendingFocus)
+        XCTAssertEqual(Set(tracked.keys), [1, 2, 9])
+        let lagging = WindowListRead.observe(
+            tracked: tracked.keys, enumerated: [9], previous: state.lastStatuses, unresponsive: false, locked: false,
+        )
+        observe(lagging.statuses, incomplete: lagging.read != .complete)
+        XCTAssertEqual(state.pendingFocus, 1)
+        XCTAssertTrue(state.result(windows: [:], read: lagging.read).shouldRetry)
+        observe([1: .alive, 2: .invisible, 9: .alive])
+        XCTAssertEqual(mapping.forward[logical], 1)
+        XCTAssertNil(mapping.backward[2])
+        XCTAssertNil(state.pendingFocus)
+    }
+
+    func testUnsupportedWindowListDoesNotPollOrRegisterAFocusedPlaceholder() {
+        for tracked: [UInt32] in [[], [1]] {
+            if !tracked.isEmpty { state.pendingFocus = 1 }
+            let unsupported = WindowListRead.observe(
+                tracked: tracked, enumerated: nil, previous: [:], unresponsive: false, locked: false,
+            )
+            observe(unsupported.statuses, incomplete: unsupported.read != .complete)
+            let result = state.result(windows: [:], read: unsupported.read)
+            XCTAssertFalse(result.shouldRetry)
+            XCTAssertFalse(shouldRegisterFocusedWindow(lifeStatus: unsupported.statuses[1], incomplete: result.incomplete))
+        }
+    }
+
+    func testSuccessfulEmptyListAndLockRemainDistinctFromTimeout() {
+        start()
+        for locked in [false, true] {
+            let empty = WindowListRead.observe(
+                tracked: [1], enumerated: locked ? nil : [], previous: state.lastStatuses, unresponsive: false, locked: locked,
+            )
+            XCTAssertEqual(empty.statuses[1], .invisible)
+            XCTAssertEqual(empty.read, .complete)
+            let timeout = WindowListRead.observe(
+                tracked: [1], enumerated: nil, previous: state.lastStatuses, unresponsive: true, locked: locked,
+            )
+            XCTAssertEqual(timeout.statuses[1], .alive)
+            XCTAssertEqual(timeout.read, .timedOut)
+            XCTAssertTrue(state.result(windows: [:], read: timeout.read).shouldRetry)
         }
     }
 }

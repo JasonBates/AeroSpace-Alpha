@@ -150,7 +150,7 @@ private func refresh() async throws {
     // Garbage collect terminated apps and windows before working with all windows
     let mapping: [MacApp: MacAppRefreshResult] = try await MacApp
         .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-    for (app, result) in mapping where result.incomplete {
+    for (app, result) in mapping where result.shouldRetry {
         scheduleEnumerationRetry(.app(app.pid))
     }
 

@@ -170,7 +170,7 @@ final class MacApp: AbstractApp {
         // emit window-detected and run callbacks before refresh discovers its existing logical window.
         let result = try await refreshAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         reconcileKnownWindows(result)
-        if result.incomplete { scheduleEnumerationRetry(.app(pid)) }
+        if result.shouldRetry { scheduleEnumerationRetry(.app(pid)) }
         guard let windowId = opaqueWindowId(of: nativeWindowId) else { return .succ(nil) }
         // AXFocusedWindow can report a new tab one refresh before AXWindows. Delay its first
         // registration until it is enumerated, so the next complete refresh can remap it atomically.
@@ -465,9 +465,10 @@ final class MacApp: AbstractApp {
         }
         let previousStatuses = enumeration.lastStatuses
         let pendingAtStart = enumeration.pendingFocus
+        let locked = frontmostAppBundleId == lockScreenAppBundleId
         let snapshot = try await thread
-            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
-                var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
+            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], WindowListRead, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
+                var tracked = windowsAfterTabPruning(windows.threadGuarded, pruning: bgTabsScheduledForPrune, pendingFocus: pendingAtStart)
                 let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
                     ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
                     : axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr).flattened()
@@ -480,7 +481,7 @@ final class MacApp: AbstractApp {
                 var unresponsive = if case .timeout = axWindowsResult { true } else { false }
                 var windowServerWindowIds: Set<UInt32>?
                 var isWindowServerQueried = false
-                if frontmostAppBundleId != lockScreenAppBundleId {
+                if !locked {
                     tracked = try tracked.filter { entry in
                         try job.checkCancellation()
                         return isTrackedWindowAlive(
@@ -496,7 +497,7 @@ final class MacApp: AbstractApp {
                         )
                     }
                 }
-                let liveWindowIds = Set((axWindows ?? []).map(\.windowId))
+                let liveWindowIds = axWindows.map { Set($0.map(\.windowId)) }
                 var fingerprintPending: Set<UInt32> = []
                 if !unresponsive {
                     fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
@@ -506,23 +507,23 @@ final class MacApp: AbstractApp {
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
                     attributeSucceeded: axWindows != nil,
-                    enumerated: axWindows.map { Set($0.map(\.windowId)) },
+                    enumerated: liveWindowIds,
                     tracked: Set(tracked.keys),
                 ) {
                     throw LaunchWindowBaselineError.unavailable
                 }
                 windows.threadGuarded = tracked
-                let statuses = tracked.keys.associate { id in
-                    retainedWindowLifeStatus(
-                        previously: previousStatuses[id],
-                        isEnumerated: liveWindowIds.contains(id),
-                        incomplete: unresponsive,
-                    )
-                }
-                return (statuses, unresponsive, tracked.mapValues(\.fingerprint), fingerprintPending)
+                let observation = WindowListRead.observe(
+                    tracked: tracked.keys,
+                    enumerated: liveWindowIds,
+                    previous: previousStatuses,
+                    unresponsive: unresponsive,
+                    locked: locked,
+                )
+                return (observation.statuses, observation.read, tracked.mapValues(\.fingerprint), fingerprintPending)
             }
         var aliveOrInvisible = snapshot.0
-        let incomplete = snapshot.1
+        let incomplete = snapshot.1 != .complete
         let fingerprintPending = snapshot.3
         bgTabsScheduledForPrune = []
         windowsCount = aliveOrInvisible.count
@@ -556,7 +557,7 @@ final class MacApp: AbstractApp {
                 result[windowId] == nil && MacWindow.allWindowsMap[windowId] == nil && !isClosedWindowCached(windowId)
             }
         }
-        let snapshotResult = MacAppRefreshResult(windows: result, incomplete: incomplete || enumeration.pendingFocus != nil)
+        let snapshotResult = enumeration.result(windows: result, read: snapshot.1)
         launchPlacementSnapshot = snapshotResult
         return snapshotResult
     }
