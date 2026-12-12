@@ -21,7 +21,7 @@ aerospace -h;
     | config --all-keys
     | config --config-path
 
-    | debug-windows [--window-id <window_id>]
+    | debug-windows [--window-id <window_id>|--health|--trace (start|show|stop|clear)]
 
     | echo [--stderr|--window <window_id>]... --
 
@@ -92,7 +92,7 @@ aerospace -h;
 
     | true
 
-    | summon-workspace [--fail-if-noop] <workspace> [--fail-if-noop]
+    | summon-workspace [--fail-if-noop|--when-visible (move|focus|swap)]... <workspace> [--fail-if-noop|--when-visible (move|focus|swap)]...
 
     | trigger-binding <binding> --mode <mode_id>
     | trigger-binding --mode <mode_id> <binding>
