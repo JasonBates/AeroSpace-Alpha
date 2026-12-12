@@ -1,11 +1,5 @@
 import AppKit
 import Common
-import PrivateApi
-
-// UserDefaults keys for the best-effort private-focus-API crash guard (see checkFocusPrivateApiCrashGuard
-// in initAppBundle.swift). https://github.com/nikitabobko/AeroSpace/issues/101
-let privateFocusApiInUseKey = "private-focus-api-in-use"
-let privateFocusApiDisabledKey = "private-focus-api-disabled-after-crash"
 
 // Potential alternative implementation
 // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0392-custom-actor-executors.md
@@ -21,16 +15,12 @@ final class MacApp: AbstractApp {
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private var enumeration = WindowEnumerationState()
-    private var windowsCount = 0
+    private(set) var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     @MainActor private(set) var launchPlacementSnapshot: MacAppRefreshResult?
     private var thread: Thread?
     private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
-    @MainActor private static var focusJob: RunLoopJob? = nil
-    @MainActor fileprivate static var isPrivateFocusDisabledForProcess = false
-    @MainActor fileprivate static var privateFocusConsecutiveFailures = 0
-
     /*conforms*/ var name: String? { nsApp.localizedName }
     /*conforms*/ var execPath: String? { nsApp.executableURL?.path }
     /*conforms*/ var bundlePath: String? { nsApp.bundleURL?.path }
@@ -128,24 +118,6 @@ final class MacApp: AbstractApp {
         return windowId
     }
 
-    func closeAndUnregisterAxWindow(_ windowId: OpaqueWindowId) {
-        if serverArgs.isReadOnly { return }
-        setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        guard let nativeWindowId = windowIdMapping.forward[windowId] else { return }
-        _ = withWindowAsync(windowId, .cancellable) { [windows] window, job in
-            guard let closeButton = window.get(Ax.closeButtonAttr) else { return }
-            if AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString) == .success {
-                windows.threadGuarded.removeValue(forKey: nativeWindowId)
-            }
-        }
-    }
-
-    func getAxSize(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> CGSize? {
-        try await withWindow(windowId, cm) { window, job in
-            window.get(Ax.sizeAttr)
-        }
-    }
-
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
         let focused = try await thread?.runInLoop(cm) { [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
@@ -182,117 +154,6 @@ final class MacApp: AbstractApp {
         return .succ(window)
     }
 
-    @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
-        if serverArgs.isReadOnly { return }
-        MacApp.focusJob?.cancel()
-        // #101: the public path below can't reliably key the *requested* window of a multi-window app
-        // across monitors when "Displays have separate Spaces" is on. Use the private SkyLight API to
-        // key the exact window (see aeroMakeKeyWindow). The private call is bracketed by a best-effort
-        // crash flag so it disables itself on next launch if it ever crashes (checkFocusPrivateApiCrashGuard).
-        let shouldUsePrivateFocus = NSScreen.screensHaveSeparateSpaces &&
-            globalUnsortedMonitorInfos.count > 1 &&
-            !UserDefaults.standard.bool(forKey: privateFocusApiDisabledKey) &&
-            !MacApp.isPrivateFocusDisabledForProcess
-        if shouldUsePrivateFocus, aeroPrivateFocusAvailable()
-        {
-            guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
-            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid, nsApp] window, job in
-                // Raising/activating a minimized window un-miniaturizes it on macOS. The caller's view of
-                // the window (e.g. still parented to its old tiling container, mid-race with
-                // normalizeLayoutReason) can be stale, so re-check the live AX attribute right before
-                // acting instead of trusting state computed earlier in the same event.
-                guard case .succ(let minimized) = window.getIndividual(Ax.minimizedAttr).asResOrTimeout, minimized != true else { return }
-                let didFocus = try performPrivateFocus(job: job, makeKey: {
-                    UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-                    defer { UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey) }
-                    return aeroMakeKeyWindow(pid, nativeWindowId)
-                }, raise: { AXUIElementPerformAction(window, kAXRaiseAction as CFString) })
-                if didFocus {
-                    Task.startUnstructured { @MainActor in recordPrivateFocusSuccess() }
-                } else {
-                    // A single failure can be transient (e.g. the app is quitting), so fall back for this
-                    // request only; the private path is switched off after several failures in a row.
-                    Task.startUnstructured { @MainActor in recordPrivateFocusFailure() }
-                    try performNativeFocus(
-                        job: job,
-                        setMain: { window.set(Ax.isMainAttr, true) },
-                        raise: { AXUIElementPerformAction(window, kAXRaiseAction as CFString) },
-                        activate: { nsApp.activateForFocus() },
-                    )
-                }
-            }
-            return
-        } else if shouldUsePrivateFocus {
-            disablePrivateFocusForProcess(reason: "the SkyLight symbols are unavailable")
-        }
-        // Performance optimization. If possible avoid doing AX requests
-        // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
-        // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
-        if (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
-            (lastFocusedNativeWindowOpaqueId == windowId || windowsCount == 1)
-        {
-            nsApp.activateForFocus()
-        } else {
-            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
-                // See the matching guard in the private-focus branch above: re-check live state, not stale caller state.
-                guard case .succ(let minimized) = window.getIndividual(Ax.minimizedAttr).asResOrTimeout, minimized != true else { return }
-                // Raise firstly to make sure that by the time we activate the app, the window would be already on top
-                try performNativeFocus(
-                    job: job,
-                    setMain: { window.set(Ax.isMainAttr, true) },
-                    raise: { AXUIElementPerformAction(window, kAXRaiseAction as CFString) },
-                    activate: {
-                        nsApp.activateForFocus()
-                    },
-                )
-            }
-        }
-    }
-
-    func setAxFrame(
-        _ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?,
-        observedMinimumSize: ObservedMinimumSize,
-        nativeGeometryGeneration: Int,
-        onRejected: FrameRejection?,
-    ) {
-        setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        let reject: @Sendable () -> Void = {
-            guard let onRejected else { return }
-            Task.startUnstructured { @MainActor in
-                try await Task.sleep(for: .milliseconds(150))
-                onRejected()
-            }
-        }
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable, onMissing: reject) { [axApp] window, job in
-            let (accepted, sizeWrites) = try disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
-            }
-            try job.checkCancellation()
-            if !accepted { reject() }
-            // A position failure still allows size learning. A refused size can leave the old
-            // frame in place, so require evidence of shrinkage before treating it as a minimum.
-            guard let size, !serverArgs.isReadOnly, canLearnMinimumSize(afterSizeWrites: sizeWrites),
-                  let observed = window.get(Ax.sizeAttr) else { return }
-            let refusedAt = sizeWrites.last?.valueOrNil == nil ? observed : nil
-            guard refusedAt != nil || observedMinimumSize.updated(requested: size, observed: observed) != observedMinimumSize else { return }
-            Task.startUnstructured { @MainActor in
-                guard !job.isCancelled, let current = Window.get(byId: windowId),
-                      current.nativeGeometryGeneration == nativeGeometryGeneration else { return }
-                try await current.confirmObservedMinimumSize(requested: size, refusedAt: refusedAt)
-            }
-        }
-    }
-
-    func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, until deadline: DispatchTime) -> ResOrTimeout<Void> {
-        setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        return withWindowForTermination(windowId, until: deadline) { [axApp] window, job -> Void? in
-            _ = try disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
-            }
-            return ()
-        }.map { _ in () }
-    }
-
     /// nil if the count is unknown: the app didn't answer, or one of its windows didn't. Ax.windowsAttr drops
     /// an element whose window id can't be read, so a busy two-window app could be counted as having one
     func getAxWindowsCount(_ cm: CancellationMode) async throws -> Int? {
@@ -301,32 +162,20 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func getAxRect(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Rect? {
-        try await withWindow(windowId, cm) { window, job in
-            try AppBundle::getAxRect(window: window, job: job)
-        }
-    }
-
-    func getAxRectForTermination(_ windowId: OpaqueWindowId, until deadline: DispatchTime) -> ResOrTimeout<Rect?> {
-        withWindowForTermination(windowId, until: deadline) { window, job in
-            try AppBundle::getAxRect(window: window, job: job)
-        }
-    }
-
     // The AX worker can already have dropped the window while the main model still knows about it.
     // Always complete the wait, even for a missing window, and bound it if the worker has stopped.
-    private func withWindowForTermination<T: Sendable>(
+    func withWindowForTermination<T: Sendable>(
         _ windowId: OpaqueWindowId,
         until deadline: DispatchTime,
-        _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> T?,
+        _ body: @Sendable @escaping (AXUIElement, AXUIElement, RunLoopJob) throws -> T?,
     ) -> ResOrTimeout<T?> {
         guard let thread, let nativeId = windowIdMapping.forward[windowId] else { return .succ(nil) }
         guard DispatchTime.now() < deadline else { return .timeout }
         let expires = min(deadline, DispatchTime.now() + .milliseconds(500))
         let future = CompletableFuture<T?>()
-        thread.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [windows] job in
+        thread.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [windows, axApp] job in
             guard DispatchTime.now() < expires else { return }
-            future.complete(try? windows.threadGuarded[nativeId].flatMap { try body($0.ax, job) })
+            future.complete(try? windows.threadGuarded[nativeId].flatMap { try body($0.ax, axApp.threadGuarded, job) })
         }
         guard let result = future.blockingGet(until: expires) else { return .timeout }
         return .succ(result)
@@ -350,20 +199,6 @@ final class MacApp: AbstractApp {
         } ?? .succ(false)
     }
 
-    func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) {
-        setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { window, job in
-            window.set(Ax.isFullscreenAttr, value)
-        }
-    }
-
-    func setNativeMinimized(_ windowId: OpaqueWindowId, _ value: Bool) {
-        setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { window, job in
-            window.set(Ax.minimizedAttr, value)
-        }
-    }
-
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
         try await withWindow(windowId, cm) { window, job in
             dumpAxRecursive(window, .window)
@@ -379,30 +214,6 @@ final class MacApp: AbstractApp {
     func getAxTitle(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> String? {
         try await withWindow(windowId, cm) { window, job in
             window.get(Ax.titleAttr)
-        }
-    }
-
-    /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
-    func isMacosNativeFullscreen(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
-        try await withWindow(windowId, cm) { window, job in
-            window.getIndividual(Ax.isFullscreenAttr).asResOrTimeout
-        } ?? .succ(nil)
-    }
-
-    /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
-    func isMacosNativeMinimized(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
-        try await withWindow(windowId, cm) { window, job in
-            window.getIndividual(Ax.minimizedAttr).asResOrTimeout
-        } ?? .succ(nil)
-    }
-
-    func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> ResOrTimeout<MacosWindowNativeState>? {
-        try await withWindow(windowId, cm) { window, job in
-            let (fullscreenResult, minimizedResult) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
-            guard case .succ(let fullscreen) = fullscreenResult.asResOrTimeout else { return .timeout }
-            if fullscreen == true { return .succ(.nativeFullscreen) }
-            guard case .succ(let minimized) = minimizedResult.asResOrTimeout else { return .timeout }
-            return .succ(minimized == true ? .nativeMinimized : .normal)
         }
     }
 
@@ -550,7 +361,7 @@ final class MacApp: AbstractApp {
             result[getOrRegisterOpaqueWindowId(id)] = lifeStatus
         }
         for windowId in setFrameJobs.keys where !result.keys.contains(windowId) {
-            setFrameJobs.removeValue(forKey: windowId)?.cancel()
+            cancelFrameWrite(windowId)
         }
         if !incomplete && fingerprintPending.isEmpty {
             windowIdMapping.removeAll { windowId, _ in
@@ -591,7 +402,7 @@ final class MacApp: AbstractApp {
     ) {
         let logicalId = getOrRegisterOpaqueWindowId(candidate.background)
         let oldWindow = MacWindow.allWindowsMap[logicalId]
-        setFrameJobs.removeValue(forKey: logicalId)?.cancel()
+        cancelFrameWrite(logicalId)
         guard remapNativeTabWindow(
             background: candidate.background,
             frontmost: candidate.frontmost,
@@ -628,7 +439,7 @@ final class MacApp: AbstractApp {
         thread = nil // Disallow all future job submissions
     }
 
-    private func withWindow<T>(
+    func withWindow<T>(
         _ windowId: OpaqueWindowId,
         _ cm: CancellationMode,
         _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> T?,
@@ -640,77 +451,53 @@ final class MacApp: AbstractApp {
         }
     }
 
-    private func withWindowAsync(
-        _ windowId: OpaqueWindowId,
-        _ cm: CancellationMode,
+
+    enum WriteChannel {
+        case frameOrState, focus, close
+    }
+
+    func cancelFrameWrite(_ windowId: OpaqueWindowId) {
+        setFrameJobs.removeValue(forKey: windowId)?.cancel()
+    }
+
+    /// Resolve the logical ID before crossing to the app thread. Frame and state writes
+    /// supersede a previous frame, whereas focus has its own process-wide cancellation slot.
+    @discardableResult
+    func submitWindowWrite(
+        _ windowId: OpaqueWindowId, _ channel: WriteChannel, trace: WindowTrace.Receipt?,
         onMissing: (@Sendable () -> Void)? = nil,
-        _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> (),
+        _ body: @Sendable @escaping (AXUIElement, AXUIElement, RunLoopJob) throws -> WindowOperationOutcome,
     ) -> RunLoopJob {
+        if channel != .focus { cancelFrameWrite(windowId) }
         guard let nativeWindowId = windowIdMapping.forward[windowId], let thread else {
+            trace?.finish(.missing)
             onMissing?()
             return .cancelled
         }
-        return thread.runInLoopAsync(job: RunLoopJob(cm)) { [windows] job in
+        let job = thread.runInLoopAsync(job: RunLoopJob(.cancellable), autoCheckCancelled: trace == nil) { [windows, axApp] job in
+            if job.isCancelled {
+                trace?.finish(.cancelled)
+                return
+            }
             guard let window = windows.threadGuarded[nativeWindowId] else {
+                trace?.finish(.missing)
                 onMissing?()
                 return
             }
-            try? body(window.ax, job)
+            do {
+                let result = try body(window.ax, axApp.threadGuarded, job)
+                if channel == .close, result == .accepted {
+                    windows.threadGuarded.removeValue(forKey: nativeWindowId)
+                }
+                // A frame with an observed size already completed its receipt on the worker.
+                trace?.finish(result)
+            } catch {
+                trace?.finish(.cancelled)
+            }
         }
+        if channel == .frameOrState { setFrameJobs[windowId] = job }
+        return job
     }
-}
-
-/// Consecutive private-focus failures tolerated before the private path is switched off for the process.
-private let privateFocusFailureLimit = 3
-
-@MainActor private func recordPrivateFocusSuccess() {
-    MacApp.privateFocusConsecutiveFailures = 0
-}
-
-@MainActor private func recordPrivateFocusFailure() {
-    MacApp.privateFocusConsecutiveFailures += 1
-    if MacApp.privateFocusConsecutiveFailures >= privateFocusFailureLimit {
-        disablePrivateFocusForProcess(reason: "\(privateFocusFailureLimit) consecutive calls failed")
-    }
-}
-
-@MainActor private func disablePrivateFocusForProcess(reason: String) {
-    guard !MacApp.isPrivateFocusDisabledForProcess else { return }
-    MacApp.isPrivateFocusDisabledForProcess = true
-    eprint("Private SkyLight focus disabled for this process (\(reason)); using the public focus path. Restart AeroSpace to retry")
-}
-
-extension NSRunningApplication {
-    func activateForFocus() {
-        if #available(macOS 14, *) {
-            activate()
-        } else {
-            activate(options: .activateIgnoringOtherApps)
-        }
-    }
-}
-
-func performPrivateFocus(job: RunLoopJob, makeKey: () -> Bool, raise: () -> Void) throws -> Bool {
-    try job.checkCancellation()
-    let didFocus = makeKey()
-    try job.checkCancellation()
-    if didFocus { raise() }
-    return didFocus
-}
-
-func performNativeFocus(
-    job: RunLoopJob,
-    setMain: () -> Void,
-    raise: () -> Void,
-    activate: () -> Void,
-) throws {
-    try job.checkCancellation()
-    setMain()
-    // AX calls can block while another focus request cancels this job.
-    try job.checkCancellation()
-    raise()
-    try job.checkCancellation()
-    activate()
 }
 
 /// What the windows of one native tab group have in common. Captured when the window is first registered.
@@ -805,44 +592,6 @@ private func getWindowServerWindowIds(ownerPid: pid_t) -> Set<UInt32>? {
         guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == ownerPid else { return nil }
         return (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value
     })
-}
-
-private func getAxRect(window: AXUIElement, job: RunLoopJob) throws -> Rect? {
-    try job.checkCancellation()
-    let (position, dimensions) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
-    guard let topLeftCorner = position.valueOrNil, let size = dimensions.valueOrNil else { return nil }
-    return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
-}
-
-/// The last size write and the position determine whether to retry. Both sizes matter for learning.
-@discardableResult
-private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws -> (Bool, [AxResult<Void>]) {
-    var sizeWrites: [AxResult<Void>] = []
-    // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
-    //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
-    if let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
-    try job.checkCancellation()
-    let moved = topLeft.map { window.set(Ax.topLeftCornerAttr, $0) } ?? true
-    try job.checkCancellation()
-    if topLeft != nil, let size { sizeWrites.append(window.setResult(Ax.sizeAttr, size)) }
-    return (moved && (size == nil || sizeWrites.last?.valueOrNil != nil), sizeWrites)
-}
-
-// Some undocumented magic
-// References: https://github.com/koekeishiya/yabai/commit/3fe4c77b001e1a4f613c26f01ea68c0f09327f3a
-//             https://github.com/rxhanson/Rectangle/pull/285
-private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: () throws -> T) throws -> T {
-    let wasEnabled = app.get(Ax.enhancedUserInterfaceAttr) == true
-    if wasEnabled {
-        app.set(Ax.enhancedUserInterfaceAttr, false)
-    }
-    defer {
-        if wasEnabled {
-            app.set(Ax.enhancedUserInterfaceAttr, true)
-        }
-    }
-    try job.checkCancellation()
-    return try body()
 }
 
 // Some apps are started via a launcher process that exits after it starts the real process.

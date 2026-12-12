@@ -72,7 +72,7 @@ struct MoveCommand: Command {
                 ? (source.visibleRect.bottomRightCorner - rect.bottomRightCorner).getProjection(axis)
                 : (rect.topLeftCorner - source.visibleRect.topLeftCorner).getProjection(axis)
             if pixels > room && args.boundariesAction == .fail { return .fail }
-            if room > 0 { window.setAxFrame(rect.topLeftCorner.addingOffset(axis, sign * min(pixels, room)), nil) }
+            if room > 0 { window.setAxFrame(rect.topLeftCorner.addingOffset(axis, sign * min(pixels, room)), nil, reason: .move) }
             return .succ
         }
 
@@ -84,7 +84,7 @@ struct MoveCommand: Command {
         // monitor is still the source, so wrapping needs the physical bounds instead.
         let staysOnSource = wrap ? source.rect.contains(center) : center.monitorApproximation.rect == source.rect
         if staysOnSource && !pinned {
-            window.setAxFrame(rect.topLeftCorner.addingOffset(axis, sign * pixels), nil)
+            window.setAxFrame(rect.topLeftCorner.addingOffset(axis, sign * pixels), nil, reason: .move)
             return .succ
         }
 
@@ -106,7 +106,7 @@ struct MoveCommand: Command {
             )
             guard result == .succ else { return result }
         }
-        window.setAxFrame(frame.topLeftCorner, frame.size == rect.size ? nil : frame.size)
+        window.setAxFrame(frame.topLeftCorner, frame.size == rect.size ? nil : frame.size, reason: .monitorMove)
         return .succ
     }
 }

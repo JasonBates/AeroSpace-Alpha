@@ -109,20 +109,20 @@ open class Window: TreeNode, Hashable {
         lastAppliedLayoutPhysicalRect = frame
         // Only the first attempt gets a rejection handler. A stubborn app's resize
         // notifications cannot turn the retry into an endless cycle of AX writes.
-        setAxFrame(frame.topLeftCorner, frame.size, retryOnRejection: changed)
+        setAxFrame(frame.topLeftCorner, frame.size, retryOnRejection: changed, reason: changed ? .tile : .retry)
     }
 
     @MainActor
-    final func setAxFrame(_ topLeft: Point?, _ size: CGSize?, retryOnRejection: Bool = false) {
+    final func setAxFrame(_ topLeft: Point?, _ size: CGSize?, retryOnRejection: Bool = false, reason: WindowFrameReason = .direct) {
         frameWriteRevision += 1
         retryTiledFrame = false
         guard retryOnRejection else {
-            writeAxFrame(topLeft, size, onRejected: nil)
+            writeAxFrame(topLeft, size, reason: reason, onRejected: nil)
             return
         }
         let revision = frameWriteRevision
         let generation = nativeGeometryGeneration
-        writeAxFrame(topLeft, size) { [weak self] in
+        writeAxFrame(topLeft, size, reason: reason) { [weak self] in
             guard let self, frameWriteRevision == revision, nativeGeometryGeneration == generation,
                   lifeStatus == .alive, parent is TilingContainer, lastAppliedLayoutPhysicalRect != nil
             else { return }
@@ -134,7 +134,7 @@ open class Window: TreeNode, Hashable {
     }
 
     @MainActor
-    func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, onRejected: FrameRejection?) { die("Not implemented") }
+    func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, reason: WindowFrameReason, onRejected: FrameRejection?) { die("Not implemented") }
 }
 
 enum MacosWindowNativeState: Sendable {

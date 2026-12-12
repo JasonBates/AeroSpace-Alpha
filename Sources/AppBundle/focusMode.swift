@@ -192,7 +192,7 @@ final class FocusMode {
         else { return }
         // A workspace move can end Focus Mode after rebinding the window. Restore its frame
         // before the destination layout translates it to its monitor or parks it off screen.
-        window.setAxFrame(originalFloatingFrame.topLeftCorner, originalFloatingFrame.size)
+        window.setAxFrame(originalFloatingFrame.topLeftCorner, originalFloatingFrame.size, reason: .focusMode)
     }
 
     private func validFocusedWindow(_ window: Window, workspace: Workspace, parent: NonLeafTreeNodeObject?, generation: Int) -> Bool {

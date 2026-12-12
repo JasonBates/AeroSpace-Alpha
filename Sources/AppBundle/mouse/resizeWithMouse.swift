@@ -422,7 +422,7 @@ private func applyMouseResize(_ window: Window, _ observed: Rect) {
                         var updatedState = state
                         updatedState.lastAttemptedHorizontalClamp = attempt
                         adaptiveMouseResizeState = updatedState
-                        window.setAxFrame(clampedFrame.topLeftCorner, clampedFrame.size)
+                        window.setAxFrame(clampedFrame.topLeftCorner, clampedFrame.size, reason: .resize)
                     }
                     rect = clampedFrame
                 } else if state.lastAttemptedHorizontalClamp != nil {
@@ -621,7 +621,7 @@ private func applyMouseResize(_ window: Window, _ observed: Rect) {
                 )
                 if verticalMouseClampAttempt?.matches(clampAttempt) != true {
                     verticalMouseClampAttempt = clampAttempt
-                    window.setAxFrame(clampedFrame.topLeftCorner, clampedFrame.size)
+                    window.setAxFrame(clampedFrame.topLeftCorner, clampedFrame.size, reason: .resize)
                 }
             } else {
                 verticalMouseClampAttempt = nil
