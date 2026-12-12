@@ -159,6 +159,14 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
     }
 }
 
+/// The final floating drop can read AX and rebind a window. Keep those changes inside
+/// a session without interrupting a full refresh for every ordinary mouse click.
+@MainActor
+func finishMouseManipulation() async throws {
+    guard currentlyManipulatedWithMouseWindowId != nil || adaptiveMouseResizeInvalidatedWindowId != nil else { return }
+    try await desktopSessions.runInteractive { try await resetManipulatedWithMouseIfPossible() }
+}
+
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
     guard let windowId = currentlyManipulatedWithMouseWindowId ?? adaptiveMouseResizeInvalidatedWindowId else { return }

@@ -125,7 +125,7 @@ enum GlobalObserver {
                 if FocusMode.shared.isActive && !FocusMode.shared.containsFocusedWindow(at: mouseLocation) {
                     FocusMode.shared.stop()
                 }
-                try await resetManipulatedWithMouseIfPossible()
+                try await finishMouseManipulation()
                 let mouseLocation = mouseLocation
                 let clickedMonitor = mouseLocation.monitorApproximation
                 switch true {

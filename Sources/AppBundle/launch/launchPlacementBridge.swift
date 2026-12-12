@@ -15,7 +15,11 @@ private func makeLaunchPlacement() -> LaunchPlacement {
         now: { ContinuousClock.now },
         sleep: { try await Task.sleep(for: $0) },
         runningProcesses: launchWindowRunningProcesses,
-        baseline: { try await MacApp.launchWindowBaseline(bundleId: $0) },
+        // Only the baseline can reconcile windows. Never hold a session while waiting for a
+        // launch adapter, which may itself call the CLI or require a later window event.
+        baseline: { bundleId in
+            try await desktopSessions.runInteractive { try await MacApp.launchWindowBaseline(bundleId: bundleId) }
+        },
         startAdapter: { argv, environment, completion in
             let process = Process()
             process.executableURL = URL(filePath: argv[0])

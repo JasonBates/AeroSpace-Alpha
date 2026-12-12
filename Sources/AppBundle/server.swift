@@ -87,19 +87,7 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
             case .cmd(let command):
                 var answer: ServerAnswer =
                     await Result {
-                        try await runLightSession(.socketServer(command.args), token) { () throws in
-                            let env = CmdEnv.init(
-                                windowId: request.windowId.flattenOptional(),
-                                workspaceName: request.workspace.flattenOptional(),
-                            )
-                            let cmdResult = await command.run(env, CmdStdin(request.stdin))
-                            return ServerAnswer(
-                                exitCode: cmdResult.exitCode.rawValue,
-                                stdout: cmdResult.stdout.joined(separator: "\n"),
-                                stderr: cmdResult.stderr.joined(separator: "\n"),
-                                serverVersionAndHash: serverVersionAndHash,
-                            )
-                        }
+                        try await runSocketCommand(command, request, token)
                     }
                     .get { err in
                         ServerAnswer(
@@ -115,4 +103,30 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
                 continue
         }
     }
+}
+
+@MainActor
+func runSocketCommand(_ command: any Command, _ request: ClientRequest, _ token: RunSessionGuard) async throws -> ServerAnswer {
+    let env = CmdEnv(
+        windowId: request.windowId.flattenOptional(),
+        workspaceName: request.workspace.flattenOptional(),
+    )
+    let result: CmdResult
+    // Aggregate diagnostics read only counters. Even Shell.run would refresh the
+    // model and invoke focus callbacks, perturbing the measurement.
+    if let debug = command as? DebugWindowsCommand, debug.args.health {
+        let io = CmdIoImpl(stdin: .init(request.stdin))
+        let code = await debug.run(env, io)
+        result = CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))
+    } else {
+        result = try await runLightSession(.socketServer(command.args), token) {
+            await command.run(env, CmdStdin(request.stdin))
+        }
+    }
+    return ServerAnswer(
+        exitCode: result.exitCode.rawValue,
+        stdout: result.stdout.joined(separator: "\n"),
+        stderr: result.stderr.joined(separator: "\n"),
+        serverVersionAndHash: serverVersionAndHash,
+    )
 }
