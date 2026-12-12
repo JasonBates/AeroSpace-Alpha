@@ -19,56 +19,79 @@ extension Workspace {
     }
 }
 
-/// `resize --independent`: changes the width of `node` and lets the whole layout grow or shrink by
-/// the same amount, so the siblings keep their widths. The layout stays centred, and keeps its new
-/// width until the number of columns changes or `balance-sizes` runs.
-///
-/// Returns nil when the siblings can't be left alone: the layout already reaches both edges of the
-/// monitor, or `parent` isn't the root container (a nested row shares its width with the other rows).
-/// The caller then resizes the usual way.
+/// Only root columns can change the width of the whole layout. Nested rows share their
+/// width with other rows, so they use the normal redistribution instead.
 @MainActor
-@discardableResult
-func resizeIndependentColumn(
-    node: TreeNode,
-    parent: TilingContainer,
-    currentWidth: CGFloat,
-    requestedPhysicalWidth: CGFloat,
-    workspace: Workspace,
-) -> AdaptiveHorizontalResizeResult? {
-    guard parent === workspace.rootTilingContainer, parent.layout == .tiles, parent.orientation == .h else { return nil }
-    guard adaptiveProportionsAreInitialized(parent) else { return nil }
-    let children = tiledParticipatingChildren(parent)
-    guard children.count > 1, let footprint = parent.tilingFootprint else { return nil }
+struct IndependentColumn {
+    private let sizing: WorkspaceSizing
+    private let children: [TreeNode]
+    private let index: Int
+    private let footprint: TilingFootprint
+    private let weights: [CGFloat]
+    private let workspaceWidth: CGFloat
+    let physicalWidth: CGFloat
 
-    let available = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-    let configuredGap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo).inner.horizontal)
-    let targetMinimum = minimumTiledPhysicalWidth(
-        node,
-        minimumWindowWidth: adaptiveMinimumWindowPhysicalWidth(
-            availableWidth: available.width,
-            config: config.adaptiveLayout,
-        ),
-        horizontalGap: configuredGap,
-    )
-    // The weights are the intended raw widths, so their sum is the layout's width even before the next layout pass
-    let currentWorkspaceWidth = CGFloat(children.sumOfDouble { $0.getWeight(.h) })
-    let requestedDiff = max(targetMinimum, requestedPhysicalWidth) - currentWidth
-    let newWorkspaceWidth = min(available.width, currentWorkspaceWidth + requestedDiff)
-    let diff = newWorkspaceWidth - currentWorkspaceWidth
-    if requestedDiff > 0, diff <= horizontalGeometryEpsilon { return nil }
-    guard abs(diff) > horizontalGeometryEpsilon else {
-        return AdaptiveHorizontalResizeResult(acceptedPhysicalWidth: currentWidth)
+    init?(node: TreeNode, parent: TilingContainer, sizing: WorkspaceSizing) {
+        guard parent === sizing.workspace.rootTilingContainer, parent.layout == .tiles, parent.orientation == .h,
+              adaptiveProportionsAreInitialized(parent), let footprint = parent.tilingFootprint else { return nil }
+        let children = tiledParticipatingChildren(parent)
+        guard children.count > 1, let index = children.firstIndex(where: { $0 === node }) else { return nil }
+        self.sizing = sizing
+        self.children = children
+        self.index = index
+        self.footprint = footprint
+
+        // While a sibling is hidden, stored weights describe the old split. The displayed
+        // widths come from the planner, including any resize since the last frame write.
+        let projected = children.count != parent.children.count
+        workspaceWidth = projected
+            ? sizing.workspaceFrame().bounds.width
+            : children.sumOfDouble { $0.getWeight(.h) }
+        let gap = effectiveHorizontalGap(
+            configuredGap: CGFloat(sizing.resolvedGaps.inner.horizontal),
+            width: workspaceWidth,
+            childCount: children.count,
+        )
+        let desired = parent.projectedWeights(children: children, dimension: workspaceWidth)
+        weights = projected
+            ? sizing.columnWidths(children, desired: desired, width: workspaceWidth, gap: gap)
+            : desired
+        physicalWidth = weights[index] - tileInset(index: index, count: children.count, gap: gap)
     }
 
-    node.setWeight(.h, node.getWeight(.h) + diff)
-    let normalWidth = adaptiveWorkspaceRect(
-        available: available,
-        footprint: footprint,
-        config: config.adaptiveLayout,
-    ).width
-    workspace.adaptiveWidthAdjustment = AdaptiveWidthAdjustment(
-        columns: footprint.columns,
-        delta: newWorkspaceWidth - normalWidth,
-    )
-    return AdaptiveHorizontalResizeResult(acceptedPhysicalWidth: currentWidth + diff)
+    /// At the screen edge, ask the command to try its usual sibling redistribution.
+    func resize(to requested: CGFloat) -> Bool {
+        let node = children[index]
+        let available = sizing.available
+        let minimum = minimumTiledPhysicalWidth(
+            node,
+            minimumWindowWidth: adaptiveMinimumWindowPhysicalWidth(
+                availableWidth: available.width,
+                config: sizing.adaptive,
+            ),
+            horizontalGap: CGFloat(sizing.resolvedGaps.inner.horizontal),
+        )
+        let requestedDiff = max(minimum, requested) - physicalWidth
+        let newWidth = min(available.width, workspaceWidth + requestedDiff)
+        let diff = newWidth - workspaceWidth
+        if requestedDiff > 0, diff <= horizontalGeometryEpsilon { return false }
+        guard abs(diff) > horizontalGeometryEpsilon else { return true }
+
+        let root = sizing.workspace.rootTilingContainer
+        if children.count != root.children.count {
+            // Put intentional changes back into the original visible pool. This preserves
+            // the hidden child's share when it becomes visible again.
+            var resized = weights
+            resized[index] += diff
+            root.setResizeWeights(children: children, weights: resized)
+        } else {
+            node.setWeight(.h, weights[index] + diff)
+        }
+        let normal = adaptiveWorkspaceRect(available: available, footprint: footprint, config: sizing.adaptive)
+        sizing.workspace.adaptiveWidthAdjustment = AdaptiveWidthAdjustment(
+            columns: footprint.columns,
+            delta: newWidth - normal.width,
+        )
+        return true
+    }
 }

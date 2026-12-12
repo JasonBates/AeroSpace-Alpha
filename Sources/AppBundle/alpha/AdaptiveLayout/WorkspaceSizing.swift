@@ -8,9 +8,9 @@ struct WorkspaceSizing {
     let workspace: Workspace
     let resolvedGaps: ResolvedGaps
     let adaptiveLayoutEnabled: Bool
-    private let available: Rect
+    let available: Rect
     private let monitorWidth: CGFloat
-    private let adaptive: AdaptiveLayoutConfig
+    let adaptive: AdaptiveLayoutConfig
 
     init(_ workspace: Workspace) {
         self.workspace = workspace
@@ -108,21 +108,11 @@ struct WorkspaceSizing {
     /// Returning false lets the command fall through to ordinary tile resizing. At the screen
     /// edge an independent resize first falls back to the usual adaptive redistribution.
     func resizeColumn(_ node: TreeNode, in parent: TilingContainer, independent: Bool, requested: (CGFloat) -> CGFloat) -> Bool {
-        guard adaptiveLayoutEnabled,
-              let current = adaptiveCurrentPhysicalWidth(of: node, in: parent, workspace: workspace)
-        else { return false }
+        guard adaptiveLayoutEnabled else { return false }
+        let column = independent ? IndependentColumn(node: node, parent: parent, sizing: self) : nil
+        guard let current = column?.physicalWidth ?? adaptiveCurrentPhysicalWidth(of: node, in: parent, workspace: workspace) else { return false }
         let width = requested(current)
-        if independent,
-           resizeIndependentColumn(
-               node: node,
-               parent: parent,
-               currentWidth: current,
-               requestedPhysicalWidth: width,
-               workspace: workspace,
-           ) != nil
-        {
-            return true
-        }
+        if column?.resize(to: width) == true { return true }
         return resizeAdaptiveHorizontally(
             node: node,
             parent: parent,
