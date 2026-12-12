@@ -25,8 +25,8 @@ struct FullscreenCommand: Command {
                     return .succ(io.err(msg))
             }
         }
-        if newState && FocusMode.shared.isActive {
-            FocusMode.shared.stop()
+        if newState {
+            FocusMode.shared.stopForFullscreen()
         }
         window.isFullscreen = newState
         window.noOuterGapsInFullscreen = args.noOuterGaps
