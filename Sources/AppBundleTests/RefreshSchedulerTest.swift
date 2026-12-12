@@ -43,4 +43,31 @@ final class RefreshSchedulerTest: XCTestCase {
         while let active = scheduler.active { await active.value }
         XCTAssertEqual(calls, 1)
     }
+
+    func testConsecutiveBurstsOfEventsAndRetries() async {
+        let scheduler = RefreshScheduler()
+        var running = 0
+        var delivered: [Int] = []
+        var cancelled = 0
+        for round in 0 ..< 250 {
+            scheduler.schedule(.event) {
+                running += 1
+                defer { running -= 1 }
+                XCTAssertEqual(running, 1)
+                for index in 0 ..< 100 {
+                    scheduler.schedule(.event) {
+                        XCTAssertEqual(running, 0)
+                        XCTAssertFalse(Task.isCancelled)
+                        delivered.append(round * 100 + index)
+                    }
+                    scheduler.schedule(.retry) { XCTFail("Retry displaced an event") }
+                    if index % 10 == 0 { await Task.yield() }
+                }
+                if Task.isCancelled { cancelled += 1 }
+            }
+            while let active = scheduler.active { await active.value }
+        }
+        XCTAssertEqual(cancelled, 250)
+        XCTAssertEqual(delivered, (0 ..< 250).map { $0 * 100 + 99 })
+    }
 }

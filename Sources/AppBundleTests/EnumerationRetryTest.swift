@@ -94,4 +94,48 @@ final class EnumerationRetryTest: XCTestCase {
         XCTAssertTrue(state.sessionEnded(completed: true))
         XCTAssertFalse(state.sessionEnded(completed: true)) // Once
     }
+
+    func testResolvedTimeoutDoesNotReturnToBackoffAfterItsOldTimerFires() throws {
+        var retries = RefreshRetryState()
+        let start = ContinuousClock.now
+        let cause = RefreshRetryCause.app(123)
+        retries.sessionStarted()
+        let deadline = try XCTUnwrap(retries.requested(cause, now: start))
+        XCTAssertFalse(retries.sessionEnded(completed: true))
+        // A normal event refreshed the app successfully before the retry was due.
+        retries.sessionStarted()
+        XCTAssertFalse(retries.sessionEnded(completed: true))
+        XCTAssertFalse(retries.retryFired())
+        // The next timeout is a new incident, so its delay should be one second.
+        retries.sessionStarted()
+        let newTime = deadline + .milliseconds(5)
+        XCTAssertEqual(try XCTUnwrap(retries.requested(cause, now: newTime)) - newTime, .seconds(1))
+    }
+
+    func testOnlyStillPendingCausesAccumulateRetries() throws {
+        var state = RefreshRetryState()
+        let now = ContinuousClock.now
+        let resolved = RefreshRetryCause.app(7)
+        let stuck = RefreshRetryCause.app(8)
+        state.sessionStarted()
+        let due = try XCTUnwrap(state.requested(resolved, now: now))
+        XCTAssertNil(state.requested(stuck, now: now))
+        XCTAssertFalse(state.sessionEnded(completed: true))
+        state.sessionStarted()
+        XCTAssertNil(state.requested(stuck, now: now))
+        XCTAssertFalse(state.sessionEnded(completed: true))
+        XCTAssertTrue(state.retryFired())
+        XCTAssertEqual(try XCTUnwrap(state.requested(stuck, now: due)) - due, .seconds(2))
+        XCTAssertEqual(try XCTUnwrap(state.requested(resolved, now: due)) - due, .seconds(1))
+    }
+
+    func testCancelledSessionCannotRetireOutstandingRetry() {
+        var state = RefreshRetryState()
+        state.sessionStarted()
+        XCTAssertNotNil(state.requested(.app(7), now: .now))
+        XCTAssertFalse(state.sessionEnded(completed: true))
+        state.sessionStarted()
+        XCTAssertFalse(state.sessionEnded(completed: false))
+        XCTAssertTrue(state.retryFired())
+    }
 }
