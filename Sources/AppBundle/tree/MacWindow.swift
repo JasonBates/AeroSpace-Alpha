@@ -204,10 +204,18 @@ final class MacWindow: Window {
     /// `monitor` is the monitor whose corner the window is parked in. Defaults to the window's own monitor
     @MainActor
     func hideInCorner(_ corner: OptimalHideCorner, on monitor: MonitorInfo? = nil) async throws {
-        guard let nodeMonitorInfo = monitor ?? nodeMonitorInfo else { return }
+        guard let workspace = nodeWorkspace, let nodeMonitorInfo = monitor ?? nodeMonitorInfo else { return }
+        let generation = nativeGeometryGeneration
+        func stillHidden() -> Bool {
+            lifeStatus == .alive && generation == nativeGeometryGeneration &&
+                nodeWorkspace === workspace && workspace.nodeMonitorInfo != nil && !workspace.isVisible
+        }
+        // Read before changing the hidden flag. A newer session may show or move this window during either read.
+        let size = corner == .bottomLeftCorner ? try await getAxSize(.cancellable) : nil
+        guard stillHidden() else { return }
         // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
         if !isHiddenInCorner {
-            guard let windowRect = try await getAxRect(.cancellable) else { return }
+            guard let windowRect = try await getAxRect(.cancellable), stillHidden() else { return }
             noAwait {
                 // Check for isHiddenInCorner for the second time because of the suspension point above
                 if isHiddenInCorner { return }
@@ -224,7 +232,7 @@ final class MacWindow: Window {
         let p: Point
         switch corner {
             case .bottomLeftCorner:
-                guard let s = try await getAxSize(.cancellable) else { fallthrough }
+                guard let s = size else { fallthrough }
                 // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
                 // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                 let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: -1)
@@ -353,7 +361,9 @@ private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ m
 @MainActor
 private func unbindAndGetBindingDataForNewTilingWindow(_ workspace: Workspace, window: Window?) -> BindingData {
     window?.unbindFromParent() // It's important to unbind to get correct data from below
-    if let (tilingParent, index) = workspace.mostRecentWindowRecursive?.nearestAliveTilingParent() {
+    // Insertion follows the last active group. If it just emptied (e.g. leaving fullscreen
+    // after an intentional resize), append instead of inserting beside an older focus.
+    if let (tilingParent, index) = workspace.mostRecentChild?.mostRecentWindowRecursive?.nearestAliveTilingParent() {
         return BindingData(parent: tilingParent, adaptiveWeight: WEIGHT_AUTO, index: index + 1)
     } else {
         return BindingData(

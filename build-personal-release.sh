@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-base_version=0.21.3
+base_version=0.22.1
 # Machine-specific values live outside the repository (personal-build.env.example):
 #   AEROSPACE_CODESIGN_IDENTITY  e.g. "Developer ID Application: Name (TEAMID)"
 #   AEROSPACE_LAPTOP             SSH host or alias for --laptop

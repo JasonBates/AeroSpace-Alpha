@@ -61,6 +61,13 @@ final class AlphaDefaultsTest: XCTestCase {
         ) == true)
     }
 
+    func testNativeTabRemappingDefaultAndOptOut() {
+        XCTAssertTrue(defaultConfig.experimentalNativeTabs)
+        let result = parseConfig("config-version = 2\nexperimental-native-tabs = false")
+        assertEquals(result.errors, [])
+        XCTAssertFalse(result.config.experimentalNativeTabs)
+    }
+
     private func press(_ key: String) async throws {
         let binding = try XCTUnwrap(config.modes[mainModeId]?.bindings[key])
         let result = await binding.commands.run(.defaultEnv, .emptyStdin)
