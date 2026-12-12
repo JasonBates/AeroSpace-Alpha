@@ -2,8 +2,8 @@ import AppKit
 import Common
 
 @MainActor
-private let refreshScheduler = RefreshScheduler()
-@MainActor var activeRefreshTask: Task<Void, Never>? { refreshScheduler.active }
+let desktopSessions = DesktopSessionCoordinator()
+@MainActor var activeRefreshTask: Task<Void, Never>? { desktopSessions.active }
 
 @MainActor
 private var refreshRetry = RefreshRetryState()
@@ -43,9 +43,9 @@ private func startEnumerationRetrySession() {
 func scheduleCancellableCompleteRefreshSession(
     _ event: RefreshSessionEvent,
     optimisticallyPreLayoutWorkspaces: Bool = false,
-    request: RefreshScheduler.Request = .event,
+    request: DesktopSessionCoordinator.Request = .event,
 ) {
-    refreshScheduler.schedule(request) {
+    desktopSessions.schedule(request) {
         await runHeavyCompleteRefreshSession(
             event,
             assumeCancellable: true,
@@ -54,8 +54,23 @@ func scheduleCancellableCompleteRefreshSession(
     }
 }
 
+/// Keep the initial inventory, restoration and startup callbacks in one session.
+/// Never wait for a second turn while already holding the first one.
 @MainActor
-func runHeavyCompleteRefreshSession(
+func runStartupSession(_ afterRestore: @MainActor (Bool) async -> Void) async throws {
+    try await desktopSessions.runInteractive {
+        loadPersistedLayoutAtStartup()
+        await runHeavyCompleteRefreshSession(.startup, assumeCancellable: false, layoutWorkspaces: false)
+        let restored = await restorePersistedLayoutAtStartup()
+        // Let startup enumeration use the default six-second AX timeout. Switching earlier can
+        // exclude slow apps from the one-shot restore. All subsequent reads use one second.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+        try await performLightSession(.startup) { await afterRestore(restored) }
+    }
+}
+
+@MainActor
+private func runHeavyCompleteRefreshSession(
     _ event: RefreshSessionEvent,
     assumeCancellable: Bool,
     layoutWorkspaces shouldLayoutWorkspaces: Bool = true,
@@ -82,7 +97,15 @@ func runHeavyCompleteRefreshSession(
         }
     }
     switch res {
-        case .success(()): savePersistedLayoutIfChanged()
+        case .success(()):
+            if shouldLayoutWorkspaces {
+                assert(desktopBindingsAreConsistent(
+                    workspaces: Workspace.all,
+                    parked: macosMinimizedWindowsContainer.allLeafWindowsRecursive + macosPopupWindowsContainer.allLeafWindowsRecursive,
+                    registered: MacWindow.allWindows,
+                ))
+            }
+            savePersistedLayoutIfChanged()
         case .failure(let err as CancellationError): check(assumeCancellable, "Non cancellable refresh session was canceled: \(err) (\(type(of: err)))")
         case .failure(let err): die("Illegal error: \(err)")
     }
@@ -92,12 +115,23 @@ func runHeavyCompleteRefreshSession(
 @MainActor
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
-    _: RunSessionGuard,
+    _ token: RunSessionGuard,
+    body: @MainActor () async throws -> T,
+) async throws -> T {
+    try await desktopSessions.runInteractive {
+        // An earlier command may have disabled management while this one waited.
+        if case .requiresEnabled = token, !TrayMenuModel.shared.isEnabled { throw CancellationError() }
+        return try await performLightSession(event, body: body)
+    }
+}
+
+@MainActor
+private func performLightSession<T>(
+    _ event: RefreshSessionEvent,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
-    activeRefreshTask?.cancel() // Give priority to runSession
     return try await $refreshSessionEvent.withValue(event) {
         try await syncFocusFromMacOs(.cancellable)
         let focusBefore = globalFocus.windowOrNil
@@ -121,9 +155,10 @@ func runLightSession<T>(
 
 enum RunSessionGuard: Sendable {
     case forceRun
+    case requiresEnabled
 
     @MainActor
-    static var isServerEnabled: Self? { TrayMenuModel.shared.isEnabled ? forceRun : nil }
+    static var isServerEnabled: Self? { TrayMenuModel.shared.isEnabled ? requiresEnabled : nil }
     @MainActor
     static func isServerEnabled(orIsEnableCommand command: (any Command)?) -> Self? {
         command is EnableCommand ? .forceRun : .isServerEnabled

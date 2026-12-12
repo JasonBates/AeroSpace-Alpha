@@ -46,7 +46,8 @@ import Common
             }
             if let window {
                 try await runLightSession(.focusFollowsMouse, token) {
-                    _ = window.focusWindow()
+                    guard window.isBound, window.lifeStatus == .alive, window.nodeWorkspace === workspace,
+                          workspace.isVisible, window.focusWindow() else { return }
                     window.nativeFocus()
                 }
             }

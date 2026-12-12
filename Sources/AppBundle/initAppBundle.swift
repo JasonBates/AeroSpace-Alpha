@@ -28,20 +28,7 @@ import Foundation
                 .min()?
                 .focusWorkspace()
         }
-        loadPersistedLayoutAtStartup()
-        await runHeavyCompleteRefreshSession(
-            .startup,
-            // It's important for the first initialization to be non cancellable
-            // to make sure that isStartup propagates to all places
-            assumeCancellable: false,
-            layoutWorkspaces: false,
-        )
-        let isLayoutRestored = await restorePersistedLayoutAtStartup()
-        // The default is 6 seconds. Change it to 1 second (upstream 110d92ce), but only now: at startup every app is
-        // asked at once, and a window whose read times out during the startup refresh is registered later, past the
-        // one-shot restore of the saved layout, and so loses its exact place in it
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
-        try await runLightSession(.startup, .forceRun) {
+        try await runStartupSession { isLayoutRestored in
             if !isLayoutRestored { smartLayoutAtStartup() }
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
         }
