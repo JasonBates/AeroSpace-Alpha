@@ -1,0 +1,104 @@
+@testable import AppBundle
+import Common
+import XCTest
+
+@MainActor
+final class FocusPresentationTest: XCTestCase {
+    override func setUp() async throws { setUpWorkspacesForTests() }
+
+    func testBorderFollowsFloatingWindowsAndDragsButWaitsForNewTiles() throws {
+        let workspace = globalFocus.workspace
+        let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        let current = Rect(topLeftX: 390, topLeftY: 110, width: 650, height: 480)
+        XCTAssertNil(FocusBorderPlacement(window: window, draggedId: nil))
+        window.isFullscreen = true
+        XCTAssertTrue(try XCTUnwrap(FocusBorderPlacement(window: window, draggedId: nil)).accepts(current))
+        window.isFullscreen = false
+        window.lastAppliedLayoutPhysicalRect = Rect(topLeftX: 100, topLeftY: 50, width: 650, height: 480)
+        XCTAssertFalse(try XCTUnwrap(FocusBorderPlacement(window: window, draggedId: 2)).accepts(current))
+        XCTAssertTrue(try XCTUnwrap(FocusBorderPlacement(window: window, draggedId: 1)).accepts(current))
+        window.bindAsFloatingWindow(to: workspace)
+        XCTAssertTrue(try XCTUnwrap(FocusBorderPlacement(window: window, draggedId: nil)).accepts(current))
+        window.isAwaitingOnWindowDetected = true
+        XCTAssertNil(FocusBorderPlacement(window: window, draggedId: 1))
+    }
+
+    func testBorderToleranceAppliesToOriginOnlyAndInvalidFramesStayHidden() {
+        let tile = FocusBorderPlacement.tile(Rect(topLeftX: -200, topLeftY: 80, width: 100, height: 100))
+        XCTAssertTrue(tile.accepts(Rect(topLeftX: -208, topLeftY: 88, width: 700, height: 40)))
+        XCTAssertFalse(tile.accepts(Rect(topLeftX: -209, topLeftY: 88, width: 700, height: 40)))
+        XCTAssertFalse(tile.accepts(Rect(topLeftX: -200, topLeftY: 71, width: 700, height: 40)))
+        XCTAssertFalse(FocusBorderPlacement.follow.accepts(Rect(topLeftX: 0, topLeftY: 0, width: 0, height: 40)))
+        XCTAssertFalse(FocusBorderPlacement.follow.accepts(Rect(topLeftX: .infinity, topLeftY: 0, width: 40, height: 40)))
+    }
+
+    func testBorderStyleExpandsSymmetricallyWithoutMovingItsCentre() {
+        let frame = Rect(topLeftX: -400, topLeftY: -90, width: 200, height: 80).overlayFrame(mainDisplayHeight: 1080)
+        XCTAssertEqual(frame, CGRect(x: -400, y: 1090, width: 200, height: 80))
+        let style = FocusedWindowBorderStyle(colorHex: "0xffabcdef", width: 5, opacityPercent: 45, cornerRadius: 12, inset: 2)
+        XCTAssertEqual(style.panelFrame(around: frame), CGRect(x: -403, y: 1087, width: 206, height: 86))
+        XCTAssertEqual(style.outerRadius, 15)
+        XCTAssertEqual(style.opacityFactor, 0.45)
+        let inset = FocusedWindowBorderStyle(colorHex: "0xffabcdef", width: 5, opacityPercent: 110, cornerRadius: 12, inset: 10)
+        XCTAssertEqual(inset.panelFrame(around: frame), frame)
+        XCTAssertEqual(inset.opacityFactor, 1)
+    }
+
+    func testBackdropSplitsWindowAcrossOffsetDisplaysAndFullyDimsAnUnrelatedDisplay() {
+        let frame = Rect(topLeftX: -200, topLeftY: 100, width: 600, height: 400)
+        let backdrop = FocusBackdrop(windowRect: frame, mainDisplayHeight: 1080)
+        let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let left = bounds.offsetBy(dx: -1920, dy: 100)
+        XCTAssertEqual(backdrop.cutout(on: left, bounds: bounds), CGRect(x: 1720, y: 480, width: 200, height: 400))
+        XCTAssertEqual(backdrop.cutout(on: bounds, bounds: bounds), CGRect(x: 0, y: 580, width: 400, height: 400))
+        XCTAssertTrue(backdrop.cutout(on: bounds.offsetBy(dx: 1920, dy: 0), bounds: bounds).isNull)
+    }
+
+    func testHeightAdjustmentKeepsCentreAndCannotExceedAShortScreen() {
+        let source = lifecycleMonitors(1)[0]
+        let small = FocusModeBaseGeometry(
+            monitor: source, available: Rect(topLeftX: 90, topLeftY: 30, width: 1000, height: 450),
+            adaptiveLayout: nil, preferredWidth: 450,
+        )
+        XCTAssertEqual(small.clampedHeight(-5), 449)
+        XCTAssertEqual(small.clampedHeight(5000), 449)
+        XCTAssertEqual(small.adjustedFrame(width: 250, heightAdjustment: 30).center, small.frame.center)
+        let empty = FocusModeBaseGeometry(
+            monitor: source, available: Rect(topLeftX: 0, topLeftY: 0, width: 100, height: 0),
+            adaptiveLayout: nil, preferredWidth: nil,
+        )
+        XCTAssertEqual(empty.clampedHeight(400), 0)
+    }
+
+    func testEnteringFullscreenInvalidatesPendingFloatingOverride() async {
+        let workspace = globalFocus.workspace
+        let frame = Rect(topLeftX: 70, topLeftY: 100, width: 520, height: 450)
+        let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer, rect: frame)
+        XCTAssertTrue(window.focusWindow())
+        window.onGetAxRect = {
+            FocusMode.shared.stopForFullscreen()
+            window.isFullscreen = true
+        }
+        let started = await FocusMode.shared.start(window: window, workspace: workspace)
+        XCTAssertFalse(started)
+        XCTAssertFalse(FocusMode.shared.isActive)
+        XCTAssertEqual(window.setAxFrameCallCountForTest, 0)
+    }
+
+    func testInsideClickKeepsFocusAndOutsideRestoresFloatingFrameExactlyOnce() async throws {
+        let workspace = globalFocus.workspace
+        let frame = Rect(topLeftX: 70, topLeftY: 100, width: 520, height: 450)
+        let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer, rect: frame)
+        XCTAssertTrue(window.focusWindow())
+        let mode = FocusMode.shared
+        let started = await mode.start(window: window, workspace: workspace)
+        XCTAssertTrue(started)
+        let override = try XCTUnwrap(mode.frame(for: window, in: workspace))
+        XCTAssertFalse(mode.stopIfClickedOutside(at: override.center))
+        XCTAssertTrue(mode.stopIfClickedOutside(at: override.bottomRightCorner))
+        XCTAssertFalse(mode.stopIfClickedOutside(at: override.bottomRightCorner))
+        XCTAssertEqual(window.frameReasons, [.focusMode])
+        let restored = try await window.getAxRect(.nonCancellable)
+        XCTAssertEqual(restored, frame)
+    }
+}

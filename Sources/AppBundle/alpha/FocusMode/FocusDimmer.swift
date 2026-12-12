@@ -12,12 +12,7 @@ final class FocusDimmer {
     func show(around windowRect: Rect) {
         guard !isUnitTest else { return }
         animationGeneration += 1
-        let appKitRect = CGRect(
-            x: windowRect.minX,
-            y: mainMonitorInfo.height - windowRect.maxY,
-            width: windowRect.width,
-            height: windowRect.height,
-        )
+        let backdrop = FocusBackdrop(windowRect: windowRect, mainDisplayHeight: mainMonitorInfo.height)
         let screens = NSScreen.screens
         while panels.count > screens.count {
             panels.removeLast().orderOut(nil)
@@ -26,8 +21,7 @@ final class FocusDimmer {
             if index == panels.count { panels.append(FocusDimPanel()) }
             let panel = panels[index]
             panel.setFrame(screen.frame, display: true)
-            let hole = appKitRect.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-            panel.dimmingView.hole = hole.intersection(panel.dimmingView.bounds)
+            panel.dimmingView.hole = backdrop.cutout(on: screen.frame, bounds: panel.dimmingView.bounds)
             let wasVisible = panel.isVisible
             if !wasVisible {
                 panel.alphaValue = 0

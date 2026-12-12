@@ -107,8 +107,7 @@ enum GlobalObserver {
             MouseDragTarget.beginGesture()
             mouseDownWasOnDesktop = isDesktop(at: mouseLocation)
             FocusedWindowBorder.shared.startTracking()
-            if FocusMode.shared.isActive && !FocusMode.shared.containsFocusedWindow(at: mouseLocation) {
-                FocusMode.shared.stop()
+            if FocusMode.shared.stopIfClickedOutside(at: mouseLocation) {
                 scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseDown)
             }
         }
