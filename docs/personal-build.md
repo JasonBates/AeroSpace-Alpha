@@ -443,16 +443,28 @@ With these, a rule can open a window floating, sized and centred:
     run = ['layout floating', 'resize smart 1600', 'center']
 ```
 
-## December 2026 candidate based on upstream 0.22.1-Beta
+## Alpha v1.4 candidate
 
-Alpha keeps its logical `window-id` for commands and saved placements. The
+The [v1.4 notes](releases/1.4.md) cover the changes since the published
+[v1.3](releases/1.3.md). This candidate includes upstream
+[v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta).
+
+Use the logical `window-id` for commands in a running session. Saved layouts
+match windows across restarts by macOS window ID and process identity. The
 `experimental-native-tabs` setting defaults to true in Alpha. Set it to false
-and restart to stop transferring that ID between tabs. The setting leaves
+and restart to stop transferring the logical ID between tabs. The setting leaves
 logical IDs in place for all windows. Both `window-native-id` and the upstream
 `window-id-native` report the current macOS ID. When unavailable, the former
 returns JSON null and the latter returns the string `NULL-WINDOW-ID`.
 
-A new full refresh waits for the previous one to stop. During a burst of
+If a window is missing when other windows are saved after a restart,
+Alpha carries its workspace, floating state and width adjustment into the
+next layout file. Only windows from the last saved tree get this extension.
+Rewriting the file during the same session does not shorten it, and a
+later restart cannot extend it again without seeing the window. An empty
+layout never overwrites the saved one.
+
+A new scheduled full refresh waits for the previous one to stop. During a burst of
 events only the latest request waits in the queue. A retry can share that
 request without cancelling it. A tile gets one retry if macOS rejects the
 position or final size. A change of tab or a newer frame invalidates a late
@@ -549,8 +561,9 @@ has restructured something, so each chunk compiles and passes the tests on its
 own. It is not rebased: the existing "Merge upstream PR" commits keep their
 hand-resolution notes, and nothing upstream is rewritten. The October 2026
 update was three merges (`23d5205`, `c419f4b`, `c736e8e`). The November 2026
-identity update then merged upstream through `c960a8ac`; the October hashes
-are historical checkpoints.
+identity update merged upstream through `c960a8ac`. The December update
+merged through `cd5b6f50` and `167a0cf7`, reconciled the Accessibility
+timeout changes, then merged through `381b3e2b` (v0.22.1-Beta).
 
 Upstream's `.github/` carries automation for its own contribution policy: a
 workflow that closes and locks issues from anyone but its maintainers, one that

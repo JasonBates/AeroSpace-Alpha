@@ -32,9 +32,9 @@ It replaces the stock app, uses your existing config as it is, and includes fixe
 - **Adaptive widescreen layouts.** One window sits centred at a comfortable width; the layout widens as you add columns and rows.
 - **Focus Mode.** Centre the window you are working in and dim the rest, then go back to your tiles.
 - **Floating windows that behave.** Resize, centre and nudge them from the keyboard, place them by rule, and drag them across monitors without a jump back.
-- **Windows stay put across a restart.** Upgrade or reopen AeroSpace and every window is back on its workspace, in its tile.
+- **Layout restoration.** Reopen AeroSpace and return to the same workspaces, tiles and floating windows.
 - **A native focused-window border**, with no extra daemon.
-- **More than twenty upstream fixes** that are not yet in a stock release, each credited to its author.
+- **Selected upstream fixes**, with links to their authors’ contributions.
 
 Everything else is upstream AeroSpace, and its [guide](https://nikitabobko.github.io/AeroSpace/guide) applies.
 
@@ -138,7 +138,7 @@ Windows on workspaces you are not looking at no longer flicker at the edge of a 
 
 ### Windows stay put across a restart
 
-Upgrade AeroSpace, or quit and reopen it, and every window is back on its workspace, in its tile at its size, or floating as it was. Stock AeroSpace files each window afresh. `restore-layout-on-startup = false` turns it off. [More](docs/features.md#windows-stay-put-across-a-restart).
+Alpha remembers the layout of windows that stay open while you restart AeroSpace. It can restore the tile arrangement and each monitor’s visible workspace. `restore-layout-on-startup = false` turns it off. [More](docs/features.md#windows-stay-put-across-a-restart).
 
 ### A native focused-window border
 
@@ -150,7 +150,7 @@ AeroSpace draws the focused-window highlight itself and keeps it on the window w
 
 ## Upstream fixes included
 
-Alpha carries more than twenty fixes from upstream pull requests and from upstream `main` that are not in a stock release yet. Credit belongs to their authors. In outline:
+Alpha combines fixes from upstream releases with selected pull requests. Credit belongs to their authors.
 
 - **Focus:** the right window gets focus across monitors, focus returns to where it was after a dialog or a Touch ID prompt closes, and a cancelled focus request cannot steal focus from a newer one.
 - **Monitors and workspaces:** no crash while displays are reconfigured, and an app with windows on two monitors no longer pulls a hidden workspace into view.
@@ -158,16 +158,20 @@ Alpha carries more than twenty fixes from upstream pull requests and from upstre
 - **Performance:** no resize loop with apps that refuse a frame, no refresh loop from a hidden window, and no graphics-memory spike from the menu bar label.
 - **Commands:** `move` wraps around monitors and moves floating windows, `join-with` handles containers, and `balance-sizes` resets the closed-windows cache.
 
-The [full list](docs/upstream-fixes.md) links every pull request and says where a fix was adapted.
+The [upstream fixes](docs/upstream-fixes.md) page links the original work and describes Alpha’s adaptations.
 
 ## Releases
 
-The current release is v1.3, which keeps the layout across a restart of AeroSpace and fixes minimizing and restoring windows on several monitors. Release notes: [1.3](docs/releases/1.3.md), [1.2](docs/releases/1.2.md), [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). The [build notes](docs/personal-build.md) say how to build `main` yourself.
+The latest published release is [v1.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v1.3). It restores the layout across a restart and fixes minimizing and restoring windows on several monitors.
+
+The [v1.4 release candidate](docs/releases/1.4.md) improves recovery from slow apps, rapid native tab changes and display changes. It also remembers manual width adjustments for lone tiles.
+
+Release notes for published builds include [1.3](docs/releases/1.3.md), [1.2](docs/releases/1.2.md), [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). The [build notes](docs/personal-build.md) say how to build `main` yourself.
 
 ## Things to know
 
 - **Releases are not on a schedule.** A new one appears when there is something worth shipping. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
-- **It tracks upstream.** Upstream `main` is merged in; nothing upstream is rewritten. Current base: upstream `main` through [`c960a8ac`](https://github.com/nikitabobko/AeroSpace/commit/c960a8ac) (31 October 2026), after v0.21.3-Beta; the [build notes](docs/personal-build.md#after-merging-upstream) describe how it is merged. [#1944](https://github.com/nikitabobko/AeroSpace/pull/1944) is no longer carried: upstream's workspace restructure picks the replacement workspace correctly on its own.
+- **It tracks upstream.** The v1.4 candidate includes upstream [v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) through [`381b3e2b`](https://github.com/nikitabobko/AeroSpace/commit/381b3e2b). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
 - **#2179 uses a private macOS API.** Upstream has chosen not to ship private APIs. Alpha calls two undocumented SkyLight functions to fix cross-monitor focus. If the symbols are missing, Alpha falls back to stock focus behaviour for the session. If a call fails, it falls back for that request only, and switches the private path off after three failures in a row; restarting AeroSpace retries it.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
 - **Building:** releases are produced by the `release-alpha` GitHub workflow, which signs, notarizes and publishes a zip for a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).

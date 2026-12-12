@@ -108,6 +108,10 @@ AeroSpace keeps its layout in memory, so restarting it (an upgrade, a crash, Qui
 
 A window is recognised by its macOS window id and the process that owns it, so this covers windows whose apps kept running. After a reboot or a new login nothing matches and startup behaves as before. `on-window-detected` callbacks do not run for a window that is put back, because it is not a new window. Windows opened while AeroSpace was not running are detected as usual and tiled after the restored ones. Minimized windows are not restored, and a window of a hidden app or in macOS native fullscreen keeps its workspace but not its exact tile. `restore-layout-on-startup = false` turns it off.
 
+**New in the [v1.4 candidate](releases/1.4.md).** A lone tile keeps its manual width adjustment across restarts. If the window returns on a different display, Alpha applies that adjustment to the width configured for that display. The first upgrade from v1.3 may need one manual resize because the old file omitted the adjustment.
+
+If a window is missing for an entire session, Alpha can still restore its workspace, floating state and width adjustment on the next restart. Alpha discards the missing window’s old tile geometry. This also covers apps that were too slow to respond during startup.
+
 ## A native focused-window border
 
 AeroSpace can draw the focused-window highlight itself: a coloured, rounded, click-through border that follows every focus change, move, resize and workspace switch. It started as upstream [PR #2107](https://github.com/nikitabobko/AeroSpace/pull/2107) and was reworked here for speed: the frame comes from the WindowServer rather than an Accessibility round trip, focus changes redraw at once, and while a mouse button is held the border follows the window at 60 Hz, so a dragged or resized window keeps its border. It replaces JankyBorders and needs no extra process. Off by default.
