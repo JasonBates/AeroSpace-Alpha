@@ -11,12 +11,7 @@ func tiledParticipatingChildren(_ container: TilingContainer) -> [TreeNode] {
     container.children.filter { $0.tilingFootprint != nil }
 }
 
-private func verticalGapInset(index: Int, count: Int, gap: CGFloat) -> CGFloat {
-    guard count > 1 else { return 0 }
-    return gap - (index == 0 ? gap / 2 : 0) - (index == count - 1 ? gap / 2 : 0)
-}
-
-private struct VerticalAllocationPlan {
+struct VerticalAllocationPlan {
     let gap: CGFloat
     let minimumPhysicalHeights: [CGFloat]
 }
@@ -27,7 +22,7 @@ private struct IntendedVerticalAllocation {
 }
 
 @MainActor
-private func verticalAllocationPlan(
+func verticalAllocationPlan(
     children: [TreeNode],
     height: CGFloat,
     configuredGap: CGFloat,
@@ -69,14 +64,7 @@ private func configuredAccordionVerticalPadding(
     guard container.orientation == .v else { return (0, 0) }
     let padding = CGFloat(config.accordionPadding)
     let mruIndex = children.firstIndex { $0 === container.mostRecentChild } ?? 0
-    return switch index {
-        case 0 where children.count == 1: (0, 0)
-        case 0: (0, padding)
-        case children.indices.last: (padding, 0)
-        case mruIndex - 1: (0, 2 * padding)
-        case mruIndex + 1: (2 * padding, 0)
-        default: (padding, padding)
-    }
+    return accordionPadding(index: index, count: children.count, recent: mruIndex, padding: padding)
 }
 
 @MainActor
@@ -143,14 +131,14 @@ private func allocatePositivePhysicalHeights(total: CGFloat, priorities: [CGFloa
     }
 }
 
-private func allocateRawHeights(
+func allocateRawHeights(
     desired: [CGFloat],
     minimumPhysicalHeights: [CGFloat],
     height: CGFloat,
     gap: CGFloat,
 ) -> [CGFloat] {
     guard desired.count == minimumPhysicalHeights.count, !desired.isEmpty else { return [] }
-    let insets = desired.indices.map { verticalGapInset(index: $0, count: desired.count, gap: gap) }
+    let insets = desired.indices.map { tileInset(index: $0, count: desired.count, gap: gap) }
     let minimumRaw = zip(minimumPhysicalHeights, insets).map(+)
     if minimumRaw.reduce(0, +) > height + verticalGeometryEpsilon {
         let contentHeight = max(0, height - gap * CGFloat(desired.count - 1))
@@ -192,35 +180,12 @@ private func adaptiveAdjustedVerticalWeights(
     guard desired.count == children.count,
           let previousCache = container.adaptiveLayoutProportionCache
     else { return desired }
-    let total = desired.reduce(0, +)
-    guard total > 0, desired.allSatisfy({ $0 > 0 }) else { return desired }
-    let childIds = children.map(ObjectIdentifier.init)
-    let topologyIsUnchanged = previousCache.orientation == container.orientation &&
+    guard adaptiveLayoutEnabled || previousCache.adaptiveLayoutEnabled else { return desired }
+    let sameChildrenResized = previousCache.orientation == container.orientation &&
         previousCache.layout == container.layout &&
-        previousCache.participatingChildren == childIds
-    let additiveDelta = (height - total).div(children.count)
-    let additiveWouldCollapse = additiveDelta.map { delta in
-        desired.enumerated().contains { index, weight in
-            weight + delta <= verticalGapInset(index: index, count: children.count, gap: gap)
-        }
-    } ?? false
-    guard adaptiveLayoutEnabled || previousCache.adaptiveLayoutEnabled,
-          topologyIsUnchanged && previousCache.dimension != height || additiveWouldCollapse
-    else { return desired }
-
-    let proportional = desired.map { $0 * height / total }
-    let insets = children.indices.map { verticalGapInset(index: $0, count: children.count, gap: gap) }
-    if zip(proportional, insets).contains(where: { $0 <= $1 }) {
-        let contentWeights = zip(desired, insets).map(-)
-        let availableContent = height - insets.reduce(0, +)
-        let totalContent = contentWeights.reduce(0, +)
-        if availableContent > 0, totalContent > 0, contentWeights.allSatisfy({ $0 > 0 }) {
-            return zip(contentWeights, insets).map { content, inset in
-                inset + content * availableContent / totalContent
-            }
-        }
-    }
-    return proportional
+        previousCache.participatingChildren == children.map(ObjectIdentifier.init) &&
+        previousCache.dimension != height
+    return adaptiveTileWeights(desired, dimension: height, gap: gap, sameChildrenResized: sameChildrenResized)
 }
 
 @MainActor
@@ -257,33 +222,6 @@ private func intendedVerticalAllocation(
             gap: plan.gap,
         ),
     )
-}
-
-@MainActor
-@discardableResult
-func enforceVerticalMinimums(
-    children: [TreeNode],
-    height: CGFloat,
-    configuredGap: CGFloat,
-    minimumWindowHeight: CGFloat,
-) -> CGFloat {
-    guard !children.isEmpty else { return max(0, configuredGap) }
-    let plan = verticalAllocationPlan(
-        children: children,
-        height: height,
-        configuredGap: configuredGap,
-        minimumWindowHeight: minimumWindowHeight,
-    )
-    let allocated = allocateRawHeights(
-        desired: children.map { $0.getWeight(.v) },
-        minimumPhysicalHeights: plan.minimumPhysicalHeights,
-        height: height,
-        gap: plan.gap,
-    )
-    for (child, rawHeight) in zip(children, allocated) {
-        child.setLayoutWeight(.v, rawHeight)
-    }
-    return plan.gap
 }
 
 private func reduceWithSaturation(
@@ -332,7 +270,7 @@ private func intendedPhysicalHeight(
                 height: height,
                 workspace: workspace,
             )
-            childHeight = allocation.weights[childIndex] - verticalGapInset(
+            childHeight = allocation.weights[childIndex] - tileInset(
                 index: childIndex,
                 count: children.count,
                 gap: allocation.plan.gap,
@@ -406,7 +344,7 @@ func tiledPhysicalHeight(
         workspace: workspace,
         desiredWeights: desiredWeights,
     )
-    return allocation.weights[targetIndex] - verticalGapInset(
+    return allocation.weights[targetIndex] - tileInset(
         index: targetIndex,
         count: children.count,
         gap: allocation.plan.gap,
@@ -441,7 +379,7 @@ func resizeTiledVertically(
     )
     var weights = allocation.weights
     let insets = children.indices.map {
-        verticalGapInset(index: $0, count: children.count, gap: allocation.plan.gap)
+        tileInset(index: $0, count: children.count, gap: allocation.plan.gap)
     }
     let requestedMinimumRaw = zip(allocation.plan.minimumPhysicalHeights, insets).map(+)
     let minimumRaw = if requestedMinimumRaw.reduce(0, +) <= parentHeight + verticalGeometryEpsilon {
