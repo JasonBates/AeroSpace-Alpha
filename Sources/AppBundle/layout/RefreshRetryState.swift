@@ -49,6 +49,8 @@ struct RefreshRetryState {
     /// The timer fired. Returns true if a session should start now, false if it waits for the running one to end
     mutating func retryFired() -> Bool {
         due = nil
+        // A normal refresh may have settled every cause while this timer slept.
+        guard !awaitingRetry.isEmpty else { return false }
         for cause in awaitingRetry { attempts[cause, default: 0] += 1 }
         awaitingRetry = []
         if runningSessions > 0 {
@@ -67,6 +69,9 @@ struct RefreshRetryState {
         runningSessions = max(0, runningSessions - 1)
         if completed {
             attempts = attempts.filter { seenSinceCompletedSession.contains($0.key) }
+            // Otherwise the old timer would recreate a resolved cause's backoff.
+            awaitingRetry.formIntersection(seenSinceCompletedSession)
+            if awaitingRetry.isEmpty { due = nil }
             seenSinceCompletedSession = []
         }
         guard runningSessions == 0, isRetryWanted else { return false }
