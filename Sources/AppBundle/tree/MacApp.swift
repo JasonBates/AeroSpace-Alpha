@@ -28,7 +28,7 @@ final class MacApp: AbstractApp {
     private let axApp: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
-    private var focusedWindowAwaitingEnumeration: UInt32?
+    private var enumeration = WindowEnumerationState()
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     @MainActor private(set) var launchPlacementSnapshot: MacAppRefreshResult?
@@ -167,10 +167,12 @@ final class MacApp: AbstractApp {
         let nativeWindowId: UInt32
         switch focused {
             case .succ(let id?): nativeWindowId = id
-            case .succ(nil), nil: return .succ(nil)
+            case .succ(nil), nil:
+                enumeration.pendingFocus = nil
+                return .succ(nil)
             case .timeout: return .timeout
         }
-        focusedWindowAwaitingEnumeration = opaqueWindowId(of: nativeWindowId).flatMap { MacWindow.allWindowsMap[$0] } == nil
+        enumeration.pendingFocus = opaqueWindowId(of: nativeWindowId).flatMap { MacWindow.allWindowsMap[$0] } == nil
             ? nativeWindowId : nil
         // Resolve tab swaps before registering the focused native ID. Otherwise a new tab would
         // emit window-detected and run callbacks before refresh discovers its existing logical window.
@@ -183,7 +185,6 @@ final class MacApp: AbstractApp {
         guard shouldRegisterFocusedWindow(lifeStatus: result.windows[windowId], incomplete: result.incomplete) else {
             return .succ(MacWindow.allWindowsMap[windowId])
         }
-        focusedWindowAwaitingEnumeration = nil
         // getOrRegister returns nil only when it defers the registration to a later refresh
         guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { return .timeout }
         return .succ(window)
@@ -466,7 +467,8 @@ final class MacApp: AbstractApp {
             if requireCompleteEnumeration { throw LaunchWindowBaselineError.unavailable }
             return .empty
         }
-        let previousStatuses = lifeStatusesOfLastRefresh
+        let previousStatuses = enumeration.lastStatuses
+        let pendingAtStart = enumeration.pendingFocus
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], Bool, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
                 var tracked = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
@@ -530,11 +532,22 @@ final class MacApp: AbstractApp {
         windowsCount = aliveOrInvisible.count
         for id in fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
 
-        // An incomplete snapshot cannot prove a transition. Keep the last complete observation
-        // so a successful retry can still recognise a native tab change.
-        if experimentalNativeTabs, canConcludeNativeTabSwap(incomplete: incomplete, hasFingerprintPendingWindows: !fingerprintPending.isEmpty) {
-            nonidempotentNativeTabSwapHeuristic(&aliveOrInvisible, snapshot.2)
+        let candidate = enumeration.record(
+            &aliveOrInvisible,
+            pendingAtStart: pendingAtStart,
+            incomplete: incomplete,
+            fingerprintPending: fingerprintPending,
+            nativeTabs: experimentalNativeTabs,
+            mouseDown: isLeftMouseButtonDown,
+        ) { [windowIdMapping] background, frontmost in
+            // A known destination is an independent managed window (Cmd-W can focus one on
+            // another workspace). Neither defer it nor merge it into the source.
+            guard nativeTabFingerprintsMatch(snapshot.2[background], snapshot.2[frontmost]) else { return false }
+            let source = windowIdMapping.backward[background].flatMap { MacWindow.allWindowsMap[$0] }
+            let destination = windowIdMapping.backward[frontmost].flatMap { MacWindow.allWindowsMap[$0] }
+            return canRemapNativeTabWindow(source: source, destination: destination)
         }
+        if let candidate { applyNativeTabSwap(candidate, &aliveOrInvisible) }
         var result: [OpaqueWindowId: WindowLifeStatus] = [:]
         for (id, lifeStatus) in aliveOrInvisible {
             result[getOrRegisterOpaqueWindowId(id)] = lifeStatus
@@ -547,8 +560,7 @@ final class MacApp: AbstractApp {
                 result[windowId] == nil && MacWindow.allWindowsMap[windowId] == nil && !isClosedWindowCached(windowId)
             }
         }
-        let awaitingFocusedWindow = focusedWindowAwaitingEnumeration.map { aliveOrInvisible[$0] != .alive } == true
-        let snapshotResult = MacAppRefreshResult(windows: result, incomplete: incomplete || awaitingFocusedWindow)
+        let snapshotResult = MacAppRefreshResult(windows: result, incomplete: incomplete || enumeration.pendingFocus != nil)
         launchPlacementSnapshot = snapshotResult
         return snapshotResult
     }
@@ -576,28 +588,12 @@ final class MacApp: AbstractApp {
     }
 
     private var bgTabsScheduledForPrune: Set<UInt32> = []
-    private var lifeStatusesOfLastRefresh: [UInt32: WindowLifeStatus] = [:]
-    @MainActor private func nonidempotentNativeTabSwapHeuristic(
+    @MainActor private func applyNativeTabSwap(
+        _ candidate: (background: UInt32, frontmost: UInt32),
         _ statuses: inout [UInt32: WindowLifeStatus],
-        _ fingerprints: [UInt32: AxNativeTabGroupFingerprint],
     ) {
-        let candidate = nativeTabRemapCandidate(previous: lifeStatusesOfLastRefresh, current: statuses, isMouseButtonDown: isLeftMouseButtonDown)
-        // Keep transitions pending while dragging; a detached tab must get a separate identity.
-        if isLeftMouseButtonDown { return }
-        lifeStatusesOfLastRefresh = statuses
-        guard let candidate else { return }
-        // Tabs of one group are the same kind of window. A window of another kind that shows up as the
-        // old one stops being listed (Firefox's non-native fullscreen window, an overlay swapped for an
-        // editor) is a separate window. Ported from upstream 3f561870, discussion 2414. The background
-        // window is still tracked here, so both fingerprints come from this refresh.
-        guard nativeTabFingerprintsMatch(fingerprints[candidate.background], fingerprints[candidate.frontmost]) else { return }
         let logicalId = getOrRegisterOpaqueWindowId(candidate.background)
         let oldWindow = MacWindow.allWindowsMap[logicalId]
-        // A known destination is an independent managed window (Cmd-W can focus one on another
-        // workspace), not a new tab. Never merge those windows or suppress their close event.
-        if let destination = windowIdMapping.backward[candidate.frontmost],
-           MacWindow.allWindowsMap[destination] != nil { return }
-        guard canRemapNativeTabWindow(source: oldWindow, destination: nil) else { return }
         setFrameJobs.removeValue(forKey: logicalId)?.cancel()
         guard remapNativeTabWindow(
             background: candidate.background,
@@ -820,6 +816,44 @@ func registerEnumeratedWindows<Element>(
         if case .timeout = try register(id, ax) { fingerprintPending.insert(id) }
     }
     return fingerprintPending
+}
+
+struct WindowEnumerationState {
+    // Visibility survives AX timeouts even if native tab matching is off or temporarily deferred.
+    private(set) var lastStatuses: [UInt32: WindowLifeStatus] = [:]
+    private var tabBaseline: [UInt32: WindowLifeStatus] = [:]
+    var pendingFocus: UInt32?
+
+    mutating func record(
+        _ statuses: inout [UInt32: WindowLifeStatus],
+        pendingAtStart: UInt32?,
+        incomplete: Bool,
+        fingerprintPending: Set<UInt32>,
+        nativeTabs: Bool,
+        mouseDown: Bool,
+        canRemap: (UInt32, UInt32) -> Bool,
+    ) -> (background: UInt32, frontmost: UInt32)? {
+        guard !incomplete else { return nil }
+        lastStatuses = statuses
+        // Focus has already registered the AX element. If AXWindows lags, it's still tracked
+        // as invisible. A missing entry means it closed, unless registration itself timed out.
+        // Never clear a newer focus that arrived while awaiting the AX worker.
+        if let id = pendingFocus, id == pendingAtStart, statuses[id] != .invisible, !fingerprintPending.contains(id) {
+            pendingFocus = nil
+        }
+        guard nativeTabs, pendingFocus == nil, !mouseDown else { return nil }
+        let candidate = nativeTabRemapCandidate(previous: tabBaseline, current: statuses, isMouseButtonDown: mouseDown)
+        let complete = canConcludeNativeTabSwap(incomplete: incomplete, hasFingerprintPendingWindows: !fingerprintPending.isEmpty)
+        if complete { tabBaseline = statuses }
+        guard let candidate, canRemap(candidate.background, candidate.frontmost) else { return nil }
+        guard complete else {
+            // A later retry may still remap this ID. Registering it independently now would
+            // permanently make it a known destination. Leave unrelated windows available.
+            statuses[candidate.frontmost] = nil
+            return nil
+        }
+        return candidate
+    }
 }
 
 /// A native tab swap is concluded by comparing a refresh with the last one it was allowed to look at. A refresh
