@@ -129,7 +129,14 @@ extension Ax {
                     let error = unsafe _AXUIElementGetWindow(ax, &id)
                     return (id, error)
                 },
-                role: { $0.getOrError(Ax.roleAttr) },
+                role: { ax in
+                    // The decoder only trusts a successful read. Keep the AXError shape it is tested with
+                    switch ax.getResult(Ax.roleAttr) {
+                        case .succ(let role): (role, .success)
+                        case .fail: (nil, .failure)
+                        case .timeout: (nil, .cannotComplete)
+                    }
+                },
             )
         },
     )

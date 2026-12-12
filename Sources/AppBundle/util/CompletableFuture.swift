@@ -1,7 +1,7 @@
-import Common
 import Dispatch
 
-final class CompletableFuture<T>: Sendable {
+/// Single writer, single reader. The reader only touches the result after a successful wait.
+final class CompletableFuture<T: Sendable>: Sendable {
     nonisolated(unsafe) private var value: T?
     private let semaphore = DispatchSemaphore(value: 0)
 
@@ -10,8 +10,8 @@ final class CompletableFuture<T>: Sendable {
         semaphore.signal()
     }
 
-    func blockingGet() -> T {
-        semaphore.wait()
-        return unsafe value.orDie("semaphore should have been signaled")
+    func blockingGet(until deadline: DispatchTime) -> T? {
+        guard semaphore.wait(timeout: deadline) == .success else { return nil }
+        return unsafe value
     }
 }

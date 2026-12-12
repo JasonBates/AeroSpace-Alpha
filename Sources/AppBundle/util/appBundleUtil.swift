@@ -23,22 +23,26 @@ func initTerminationHandler() {
     unsafe _terminationHandler = AppServerTerminationHandler()
 }
 
+func centeredWindowOrigin(size: CGSize, in visibleRect: Rect) -> Point {
+    Point(x: visibleRect.center.x - size.width / 2, y: visibleRect.center.y - size.height / 2)
+}
+
 private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
         launchPlacement.cancelAll(reason: "shutdown")
-        // Make all windows fullscreen before Quit
+        if serverArgs.isReadOnly { return }
+        // Bound the total time spent restoring windows, even if many apps are unresponsive.
+        let deadline = DispatchTime.now() + .seconds(3)
         for window in MacWindow.allWindowsMap.values {
+            if DispatchTime.now() >= deadline { break }
             // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
             // that's why it's not allowed to use `.parent` call in here
-            let monitor = window.macApp.getAxRectForTermination(window.windowId)?.center.monitorApproximation ?? mainMonitorInfo
+            let monitor = window.macApp.getAxRectForTermination(window.windowId, until: deadline)?.center.monitorApproximation ?? mainMonitorInfo
             let monitorVisibleRect = monitor.visibleRect
             let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
-            let point = Point(
-                x: (monitorVisibleRect.width - windowSize.width) / 2,
-                y: (monitorVisibleRect.height - windowSize.height) / 2,
-            )
-            window.macApp.setAxFrameForTermination(window.windowId, point, windowSize)
+            let point = centeredWindowOrigin(size: windowSize, in: monitorVisibleRect)
+            window.macApp.setAxFrameForTermination(window.windowId, point, windowSize, until: deadline)
         }
         if isDebug {
             let semaphore = DispatchSemaphore(value: 0)
@@ -48,7 +52,7 @@ private struct AppServerTerminationHandler: TerminationHandler {
                 await toggleReleaseServerIfDebug(.on)
                 semaphore.signal()
             }
-            semaphore.wait()
+            _ = semaphore.wait(timeout: .now() + .seconds(1))
         }
     }
 }

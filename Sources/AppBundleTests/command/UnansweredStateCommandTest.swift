@@ -68,20 +68,24 @@ final class UnansweredStateCommandTest: XCTestCase {
     }
 
     func testWindowCountIsUnknownWhenAWindowDoesNotAnswer() {
+        func count(_ ids: [AxResult<CGWindowID>]) -> Int? {
+            axWindowsCount(.succ(decodeAxWindowList(ids, windowId: { $0 })))
+        }
         // Two windows and Finder's desktop, which is in the list but is not a window
-        assertEquals(axWindowsCount(windowIdErrors: [.success, .success, .failure]), 2)
-        assertEquals(axWindowsCount(windowIdErrors: [.success]), 1)
-        assertEquals(axWindowsCount(windowIdErrors: []), 0)
-        // One of two windows didn't answer: the old count was 1, which is what `close --quit-if-last-window`
-        // quits the app on
-        assertNil(axWindowsCount(windowIdErrors: [.success, .cannotComplete]))
+        assertEquals(count([.succ(1), .succ(2), .fail]), 2)
+        assertEquals(count([.succ(1)]), 1)
+        assertEquals(count([]), 0)
+        // A partial answer must never look like the app's last window.
+        assertNil(count([.succ(1), .timeout]))
+        assertNil(axWindowsCount(AxResult<ResOrTimeout<[CGWindowID]>>.timeout))
+        assertNil(axWindowsCount(AxResult<ResOrTimeout<[CGWindowID]>>.fail))
     }
 
     func testUnansweredStateIsUnknownAndAMissingAttributeIsOff() {
-        assertEquals(axAnsweredFlag(value: true, error: .success), true)
-        assertEquals(axAnsweredFlag(value: false, error: .success), false)
-        assertEquals(axAnsweredFlag(value: nil, error: .attributeUnsupported), false)
-        assertEquals(axAnsweredFlag(value: nil, error: .noValue), false)
-        assertNil(axAnsweredFlag(value: nil, error: .cannotComplete))
+        assertEquals(AxResult.succ(true).asResOrTimeout.windowFlag, .succ(true))
+        assertEquals(AxResult.succ(false).asResOrTimeout.windowFlag, .succ(false))
+        assertEquals(AxResult<Bool>(.attributeUnsupported).asResOrTimeout.windowFlag, .succ(false))
+        assertEquals(AxResult<Bool>(.noValue).asResOrTimeout.windowFlag, .succ(false))
+        assertEquals(AxResult<Bool>(.cannotComplete).asResOrTimeout.windowFlag, .timeout)
     }
 }

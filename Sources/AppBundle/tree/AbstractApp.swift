@@ -4,7 +4,9 @@ protocol AbstractApp: AnyObject, Hashable, AeroAny {
     var pid: Int32 { get }
     var rawAppBundleId: String? { get }
 
-    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window?
+    /// `.timeout` if the app didn't answer in time, or its focused window can't be registered yet. Not the same
+    /// as "no focused window": that answer would be adopted
+    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?>
     var name: String? { get }
     var execPath: String? { get }
     var bundlePath: String? { get }

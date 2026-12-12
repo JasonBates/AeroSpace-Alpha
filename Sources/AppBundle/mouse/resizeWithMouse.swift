@@ -138,7 +138,7 @@ private func adaptiveMouseResizePolicy(_ workspace: Workspace) -> AdaptiveMouseR
 
 func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
-    let nativeWindowId = ax.containingNativeWindowId()
+    let nativeWindowId = ax.containingNativeWindowId().valueOrNil
     let pid = ax.pid
     Task.startUnstructured { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }

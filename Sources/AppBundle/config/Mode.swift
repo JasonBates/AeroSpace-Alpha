@@ -7,6 +7,14 @@ struct Mode: Withable, Equatable, Sendable {
     static let zero = Mode(bindings: [:])
 }
 
+extension Config {
+    /// A reload may remove the current mode. A disabled server must stay disabled.
+    func modeAfterReload(_ activeMode: String?) -> String? {
+        guard let activeMode else { return nil }
+        return modes[activeMode] == nil ? mainModeId : activeMode
+    }
+}
+
 func parseModes(_ raw: OrderedJson, _ backtrace: ConfigBacktrace, _ c: inout ConfigParserContext, _ mapping: [String: Key]) -> [String: Mode] {
     guard let rawTable = raw.asDictOrNil else {
         c.errors += [expectedActualTypeDiagnostic(expected: .table, actual: raw.tomlType, backtrace)]

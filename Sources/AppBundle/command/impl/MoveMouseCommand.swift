@@ -41,6 +41,7 @@ struct MoveMouseCommand: Command {
 private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
     // Unit tests exercise command/callback logic with synthetic monitors. Never post native
     // input into the user's working desktop, even if an example configuration hook is enabled.
+    if serverArgs.isReadOnly { return .fail(io.err("move-mouse is unavailable in read-only mode")) }
     if isUnitTest { return .succ }
     let event = CGEvent(
         mouseEventSource: nil,
