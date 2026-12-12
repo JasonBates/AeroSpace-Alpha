@@ -21,8 +21,13 @@ open class Window: TreeNode, Hashable {
     var observedMinimumSize = ObservedMinimumSize()
 
     func singleWindowWidth(base: CGFloat, available: CGFloat) -> CGFloat {
-        min(available, max(min(200, available), base + singleWindowWidthAdjustment))
+        clampedSingleWindowWidth(base + singleWindowWidthAdjustment, available: available)
     }
+
+    func clampedSingleWindowWidth(_ width: CGFloat, available: CGFloat) -> CGFloat {
+        min(available, max(tiledMinimumWidth(floor: 200), width))
+    }
+
     var lifeStatus: WindowLifeStatus = .alive {
         didSet {
             if lifeStatus != oldValue { lastAppliedLayoutPhysicalRect = nil }

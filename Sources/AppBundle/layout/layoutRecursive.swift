@@ -17,37 +17,34 @@ extension Workspace {
         if adaptiveLayoutEnabled {
             if let footprint = rootTilingContainer.tilingFootprint {
                 layoutRect = adaptiveWorkspaceRect(available: rect, footprint: footprint, config: config.adaptiveLayout)
-                let horizontalGap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: workspaceMonitorInfo).inner.horizontal)
                 if adaptiveWidthAdjustment?.columns != footprint.columns {
                     adaptiveWidthAdjustment = nil
                 }
-                let expandedWidth = adaptiveExpandedWorkspaceWidth(
-                    normalWidth: adaptiveAdjustedNormalWidth(
-                        normalWidth: layoutRect.width,
+                let width: CGFloat
+                if footprint.columns == 1, let loneWindow = loneAdaptiveWindow {
+                    // Resize offsets use the configured width. Apply the learned minimum only
+                    // after the offset, so it cannot inflate an absolute resize a second time.
+                    width = loneWindow.singleWindowWidth(base: layoutRect.width, available: rect.width)
+                } else {
+                    let horizontalGap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: workspaceMonitorInfo).inner.horizontal)
+                    width = adaptiveExpandedWorkspaceWidth(
+                        normalWidth: adaptiveAdjustedNormalWidth(
+                            normalWidth: layoutRect.width,
+                            availableWidth: rect.width,
+                            footprint: footprint,
+                        ),
                         availableWidth: rect.width,
-                        footprint: footprint,
-                    ),
-                    availableWidth: rect.width,
-                    root: rootTilingContainer,
-                    config: config.adaptiveLayout,
-                    horizontalGap: horizontalGap,
-                )
-                layoutRect = Rect(
-                    topLeftX: rect.topLeftX + (rect.width - expandedWidth) / 2,
-                    topLeftY: layoutRect.topLeftY,
-                    width: expandedWidth,
-                    height: layoutRect.height,
-                )
-                let participatingWindows = rootTilingContainer.allInhabitedLeafWindowsRecursive.filter { !$0.isAwaitingOnWindowDetected }
-                if footprint.columns == 1, let loneWindow = participatingWindows.singleOrNil() {
-                    let width = loneWindow.singleWindowWidth(base: layoutRect.width, available: rect.width)
-                    layoutRect = Rect(
-                        topLeftX: rect.topLeftX + (rect.width - width) / 2,
-                        topLeftY: layoutRect.topLeftY,
-                        width: width,
-                        height: layoutRect.height,
+                        root: rootTilingContainer,
+                        config: config.adaptiveLayout,
+                        horizontalGap: horizontalGap,
                     )
                 }
+                layoutRect = Rect(
+                    topLeftX: rect.topLeftX + (rect.width - width) / 2,
+                    topLeftY: layoutRect.topLeftY,
+                    width: width,
+                    height: layoutRect.height,
+                )
             }
         } else if shouldApplyAspectRatio(to: rootTilingContainer),
                   let constrainedWidth = config.singleWindowWidth(

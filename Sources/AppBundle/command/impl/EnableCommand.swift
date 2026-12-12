@@ -26,8 +26,13 @@ struct EnableCommand: Command {
         TrayMenuModel.shared.isEnabled = newState
         if newState {
             for workspace in Workspace.all {
-                for window in workspace.allLeafWindowsRecursive where window.isFloating {
-                    window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
+                for window in workspace.allLeafWindowsRecursive {
+                    if window.parent is TilingContainer {
+                        // The user may have moved or resized this tile while management was disabled.
+                        window.lastAppliedLayoutPhysicalRect = nil
+                    } else if window.isFloating {
+                        window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
+                    }
                 }
             }
             await activateMode_nonCancellable(mainModeId)

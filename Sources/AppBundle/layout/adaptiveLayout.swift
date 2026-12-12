@@ -72,6 +72,11 @@ struct AdaptiveWidthAdjustment: Equatable {
 }
 
 extension Workspace {
+    @MainActor
+    var loneAdaptiveWindow: Window? {
+        rootTilingContainer.allInhabitedLeafWindowsRecursive.filter { !$0.isAwaitingOnWindowDetected }.singleOrNil()
+    }
+
     /// The width of `adaptiveWorkspaceRect`, changed by this workspace's `adaptiveWidthAdjustment`
     @MainActor
     func adaptiveAdjustedNormalWidth(normalWidth: CGFloat, availableWidth: CGFloat, footprint: TilingFootprint) -> CGFloat {

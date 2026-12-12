@@ -30,9 +30,6 @@ struct ResizeCommand: Command {
         {
             let isInFocusMode = FocusMode.shared.frame(for: window, in: workspace) != nil
             let isAdaptiveLayoutEnabled = config.adaptiveLayout.enabled.getValue(for: workspace.workspaceMonitorInfo)
-            let isAdaptiveLoneTilingWindow = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
-                .filter { !$0.isAwaitingOnWindowDetected }
-                .singleOrNil() === window
             let isLegacyLoneTilingWindow = workspace.rootTilingContainer.hasSingleLeafWindowRecursive &&
                 workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive.first === window
             let focusGeometry = isInFocusMode ? FocusMode.shared.baseGeometry(for: workspace) : nil
@@ -40,8 +37,8 @@ struct ResizeCommand: Command {
             let rect = monitor.visibleRectPaddedByOuterGaps
             let baseWidth: CGFloat? = if let focusGeometry {
                 focusGeometry.frame.width
-            } else if isAdaptiveLayoutEnabled && isAdaptiveLoneTilingWindow {
-                rect.width * CGFloat(config.adaptiveLayout.oneColumnWidthPercent) / 100
+            } else if isAdaptiveLayoutEnabled && workspace.loneAdaptiveWindow === window {
+                adaptiveWorkspaceRect(available: rect, footprint: TilingFootprint(columns: 1, rows: 1), config: config.adaptiveLayout).width
             } else if !isAdaptiveLayoutEnabled && isLegacyLoneTilingWindow {
                 config.singleWindowWidth(
                     monitorWidth: monitor.width,
@@ -58,7 +55,7 @@ struct ResizeCommand: Command {
                     case .add(let unit): currentWidth + CGFloat(unit)
                     case .subtract(let unit): currentWidth - CGFloat(unit)
                 }
-                let newWidth = min(rect.width, max(min(200, rect.width), requestedWidth))
+                let newWidth = window.clampedSingleWindowWidth(requestedWidth, available: rect.width)
                 window.singleWindowWidthAdjustment = newWidth - baseWidth
                 return .succ
             }
@@ -216,8 +213,9 @@ struct ResizeCommand: Command {
         let newValue = max(requested, minFloatingWindowSide)
         var size = rect.size
         if keepAspectRatio {
-            let scale = newValue / current
-            size = CGSize(width: max(rect.width * scale, minFloatingWindowSide), height: max(rect.height * scale, minFloatingWindowSide))
+            let minimumScale = minFloatingWindowSide / min(rect.width, rect.height)
+            let scale = max(minimumScale, newValue / current)
+            size = CGSize(width: rect.width * scale, height: rect.height * scale)
         } else if axisIsWidth {
             size.width = newValue
         } else {

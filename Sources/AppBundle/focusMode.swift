@@ -188,8 +188,10 @@ final class FocusMode {
               window.nativeGeometryGeneration == originalFloatingGeneration,
               window.lifeStatus == .alive,
               window.isFloating,
-              window.nodeWorkspace?.name == workspaceName
+              window.nodeWorkspace != nil
         else { return }
+        // A workspace move can end Focus Mode after rebinding the window. Restore its frame
+        // before the destination layout translates it to its monitor or parks it off screen.
         window.setAxFrame(originalFloatingFrame.topLeftCorner, originalFloatingFrame.size)
     }
 

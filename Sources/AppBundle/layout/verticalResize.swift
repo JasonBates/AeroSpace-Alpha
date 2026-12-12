@@ -456,11 +456,12 @@ func resizeTiledVertically(
     }
     let baselinePhysicalHeight = weights[targetIndex] - insets[targetIndex]
     let requestedRawHeight = requestedPhysicalHeight + insets[targetIndex]
-    let donorPool = donorIndices.reduce(CGFloat.zero) { $0 + weights[$1] }
-    let donorMinimum = donorIndices.reduce(CGFloat.zero) { $0 + minimumRaw[$1] }
-    let acceptedRawHeight = requestedRawHeight.coerce(
-        in: minimumRaw[targetIndex] ... weights[targetIndex] + donorPool - donorMinimum,
-    )
+    // Sum each donor's spare height first. Adding then subtracting a full stack of fractional
+    // heights can round the upper bound below the lower bound when every window is at its floor.
+    let spareHeight = donorIndices.reduce(CGFloat.zero) { $0 + max(0, weights[$1] - minimumRaw[$1]) }
+    let minimum = minimumRaw[targetIndex]
+    let maximum = max(minimum, weights[targetIndex] + spareHeight)
+    let acceptedRawHeight = requestedRawHeight.coerce(in: minimum ... maximum)
     let delta = acceptedRawHeight - weights[targetIndex]
     if delta > 0 {
         let reduced = reduceWithSaturation(
