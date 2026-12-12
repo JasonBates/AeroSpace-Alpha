@@ -28,6 +28,8 @@ concurrency:
 
 env:
   AEROSPACE_VERBOSE_BUILD: 1
+  # Consistent compilation everywhere -> faster compilation
+  SWIFTPM_WARNINGS_AS_ERRORS: 1
 
 jobs:
 
@@ -51,7 +53,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - run: env # Debug
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - run: ./.github/gh-actions-runner-xcode-select.sh
       - run: brew install bash
       - run: HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update # Needed for swiftly :(
@@ -61,9 +63,6 @@ jobs:
       - run: ./build-debug.sh
       - run: ./test.sh
 
-  # We build release artifacts only on the latest macOS versions because:
-  # 1. It cuts the build time twice on GH Actions
-  # 2. The latest Xcode version is not available on old macOS, and old Xcode versions bundle too old Swift version
   build-release:
     strategy:
       fail-fast: false
@@ -73,9 +72,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - run: env # Debug
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - run: ./.github/gh-actions-runner-xcode-select.sh
-      - run: brew install bash fish xcbeautify
+      - run: brew install bash fish
       - run: HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update # Needed for swiftly :(
       - run: brew install swiftly
       - run: swiftly init --skip-install --assume-yes --verbose && swiftly install
@@ -86,6 +85,7 @@ jobs:
           ./build-release.sh --codesign-identity -
           brew trust nikitabobko/tap
           ./install-from-sources.sh --dont-rebuild
-      - name: cat ./.release/xcodebuild.log
+      - run: cat ./.release/build-cli.log
         if: ${{ always() }}
-        run: 'if test -f ./.release/xcodebuild.log; then cat ./.release/xcodebuild.log; fi'
+      - run: cat ./.release/build-app.log
+        if: ${{ always() }}

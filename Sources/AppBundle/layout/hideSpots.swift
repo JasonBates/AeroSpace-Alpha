@@ -20,16 +20,16 @@ func hideSpots(_ monitorRects: [Rect]) -> [HideSpot] {
     func score(_ rect: Rect, _ corner: OptimalHideCorner) -> Int {
         let xOff = rect.width * 0.1
         let yOff = rect.height * 0.1
-        let points: [CGPoint] = switch corner {
+        let points: [Point] = switch corner {
             case .bottomRightCorner: [
-                    rect.bottomRightCorner + CGPoint(x: 2, y: -yOff),
-                    rect.bottomRightCorner + CGPoint(x: -xOff, y: 2),
-                    rect.bottomRightCorner + CGPoint(x: 2, y: 2),
+                    rect.bottomRightCorner + Point(x: 2, y: -yOff),
+                    rect.bottomRightCorner + Point(x: -xOff, y: 2),
+                    rect.bottomRightCorner + Point(x: 2, y: 2),
                 ]
             case .bottomLeftCorner: [
-                    rect.bottomLeftCorner + CGPoint(x: -2, y: -yOff),
-                    rect.bottomLeftCorner + CGPoint(x: xOff, y: 2),
-                    rect.bottomLeftCorner + CGPoint(x: -2, y: 2),
+                    rect.bottomLeftCorner + Point(x: -2, y: -yOff),
+                    rect.bottomLeftCorner + Point(x: xOff, y: 2),
+                    rect.bottomLeftCorner + Point(x: -2, y: 2),
                 ]
         }
         let important = 10
@@ -38,10 +38,10 @@ func hideSpots(_ monitorRects: [Rect]) -> [HideSpot] {
             monitorRects.count(where: { $0.contains(point) }) * weight
         }.reduce(0, +)
     }
-    func cornerPoint(_ rect: Rect, _ corner: OptimalHideCorner) -> CGPoint {
+    func cornerPoint(_ rect: Rect, _ corner: OptimalHideCorner) -> Point {
         corner == .bottomLeftCorner ? rect.bottomLeftCorner : rect.bottomRightCorner
     }
-    func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+    func distance(_ a: Point, _ b: Point) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
 
     let own: [(corner: OptimalHideCorner, score: Int)] = monitorRects.map { rect in
         let left = score(rect, .bottomLeftCorner)

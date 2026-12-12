@@ -192,7 +192,7 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
     defer { withExtendedLifetime(replacedRoots) {} }
 
     for monitor in layout.monitors {
-        let monitorInfo = monitorByCorner[CGPoint(x: monitor.topLeftX, y: monitor.topLeftY)]?.singleOrNil()
+        let monitorInfo = monitorByCorner[Point(x: monitor.topLeftX, y: monitor.topLeftY)]?.singleOrNil()
         var restoredOnMonitor = false
         for saved in monitor.workspaces where saved.allWindowIds.contains(where: { present[$0] != nil }) {
             restoredOnMonitor = true

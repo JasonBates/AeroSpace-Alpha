@@ -38,14 +38,14 @@ struct MoveMouseCommand: Command {
     }
 }
 
-private func moveMouse(_ io: CmdIo, _ point: CGPoint) -> BinaryExitCode {
+private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
     // Unit tests exercise command/callback logic with synthetic monitors. Never post native
     // input into the user's working desktop, even if an example configuration hook is enabled.
     if isUnitTest { return .succ }
     let event = CGEvent(
         mouseEventSource: nil,
         mouseType: CGEventType.mouseMoved,
-        mouseCursorPosition: point,
+        mouseCursorPosition: point.asCGPoint,
         mouseButton: CGMouseButton.left,
     )
     switch event {

@@ -397,7 +397,7 @@ struct ResizeCommandTest {
         await parseCommand("resize width +100").cmdOrDie.run(.defaultEnv, .emptyStdin)
         let rect = try await window.getAxRect(.nonCancellable)
         assertEquals(rect?.size, CGSize(width: 500, height: 200))
-        assertEquals(rect?.center, CGPoint(x: 700, y: 400))
+        assertEquals(rect?.center, Point(x: 700, y: 400))
     }
 
     @Test func testFloatingSmartScalesLongerSideKeepingAspectRatio() async throws {

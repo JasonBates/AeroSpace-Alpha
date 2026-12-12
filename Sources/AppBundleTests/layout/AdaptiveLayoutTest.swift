@@ -1213,7 +1213,7 @@ final class AdaptiveLayoutTest: XCTestCase {
         let baseline = try await first.getAxRect(.nonCancellable).orDie()
 
         first.setAxFrame(
-            CGPoint(x: baseline.minX - 100, y: baseline.minY),
+            Point(x: baseline.minX - 100, y: baseline.minY),
             CGSize(width: baseline.width + 100, height: baseline.height),
         )
         try await resizeWithMouse(first)
@@ -1227,7 +1227,7 @@ final class AdaptiveLayoutTest: XCTestCase {
         assertEquals(root.children.map(\.hWeight), [633.6, 633.6])
 
         first.setAxFrame(
-            CGPoint(x: baseline.minX + 50, y: baseline.minY),
+            Point(x: baseline.minX + 50, y: baseline.minY),
             CGSize(width: baseline.width - 50, height: baseline.height),
         )
         try await resizeWithMouse(first)
@@ -1258,7 +1258,7 @@ final class AdaptiveLayoutTest: XCTestCase {
                     middle.setAxFrame(nil, CGSize(width: baseline.width + 100, height: baseline.height))
                 case .maxX:
                     middle.setAxFrame(
-                        CGPoint(x: baseline.minX - 100, y: baseline.minY),
+                        Point(x: baseline.minX - 100, y: baseline.minY),
                         CGSize(width: baseline.width + 100, height: baseline.height),
                     )
             }
@@ -1286,7 +1286,7 @@ final class AdaptiveLayoutTest: XCTestCase {
                     middle.setAxFrame(nil, CGSize(width: baseline.width + 400, height: baseline.height))
                 case .maxX:
                     middle.setAxFrame(
-                        CGPoint(x: baseline.minX - 400, y: baseline.minY),
+                        Point(x: baseline.minX - 400, y: baseline.minY),
                         CGSize(width: baseline.width + 400, height: baseline.height),
                     )
             }
@@ -1304,7 +1304,7 @@ final class AdaptiveLayoutTest: XCTestCase {
                     middle.setAxFrame(nil, CGSize(width: baseline.width + 50, height: baseline.height))
                 case .maxX:
                     middle.setAxFrame(
-                        CGPoint(x: baseline.minX - 50, y: baseline.minY),
+                        Point(x: baseline.minX - 50, y: baseline.minY),
                         CGSize(width: baseline.width + 50, height: baseline.height),
                     )
             }
@@ -1320,7 +1320,7 @@ final class AdaptiveLayoutTest: XCTestCase {
                     middle.setAxFrame(nil, CGSize(width: baseline.width + 400, height: baseline.height))
                 case .maxX:
                     middle.setAxFrame(
-                        CGPoint(x: baseline.minX - 400, y: baseline.minY),
+                        Point(x: baseline.minX - 400, y: baseline.minY),
                         CGSize(width: baseline.width + 400, height: baseline.height),
                     )
             }
@@ -1381,7 +1381,7 @@ final class AdaptiveLayoutTest: XCTestCase {
         let refusedFrame = try await first.getAxRect(.nonCancellable).orDie()
         first.rejectAxFrameChangesForTest = false
         first.setAxFrame(
-            CGPoint(x: refusedFrame.minX, y: refusedFrame.minY - 20),
+            Point(x: refusedFrame.minX, y: refusedFrame.minY - 20),
             CGSize(width: refusedFrame.width, height: refusedFrame.height + 20),
         )
         first.rejectAxFrameChangesForTest = true

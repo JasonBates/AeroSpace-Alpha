@@ -75,12 +75,25 @@ open class Window: TreeNode, Hashable {
     func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { false } // todo replace with enum MacOsWindowNativeState { normal, fullscreen, invisible }
     func setNativeFullscreen(_ value: Bool) { die("Not implemented") }
     func setNativeMinimized(_ value: Bool) { die("Not implemented") }
+
+    func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState {
+        if try await isMacosFullscreen(cm) { return .nativeFullscreen }
+        if try await isMacosMinimized(cm) { return .nativeMinimized }
+        return .normal
+    }
+
     var isHiddenInCorner: Bool { die("Not implemented") }
     @MainActor func nativeFocus() { die("Not implemented") }
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
-    func getCenter(_ cm: CancellationMode) async throws -> CGPoint? { try await getAxRect(cm)?.center }
+    func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
-    func setAxFrame(_ topLeft: CGPoint?, _ size: CGSize?) { die("Not implemented") }
+    func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
+}
+
+enum MacosWindowNativeState: Sendable {
+    case normal
+    case nativeMinimized
+    case nativeFullscreen
 }
 
 enum LayoutReason: Equatable {

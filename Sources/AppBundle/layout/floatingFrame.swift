@@ -1,7 +1,7 @@
 import AppKit
 
 /// A frame of `size` centred on `center`, shrunk and shifted as little as needed to fit inside `bounds`.
-func floatingFrame(center: CGPoint, size: CGSize, within bounds: Rect) -> Rect {
+func floatingFrame(center: Point, size: CGSize, within bounds: Rect) -> Rect {
     let width = min(size.width, bounds.width)
     let height = min(size.height, bounds.height)
     let x = (center.x - width / 2).clamped(bounds.topLeftX, bounds.topLeftX + bounds.width - width)

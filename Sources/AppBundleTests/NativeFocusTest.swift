@@ -4,6 +4,18 @@ import Testing
 import XCTest
 
 final class NativeFocusTest: XCTestCase {
+    func testSupersededPrivateFocusSkipsRaiseAndFallback() {
+        for result in [true, false] {
+            let job = RunLoopJob(.cancellable)
+            assertCancellation {
+                _ = try performPrivateFocus(job: job, makeKey: {
+                    job.cancel()
+                    return result
+                }, raise: { XCTFail("Raised a superseded window") })
+            }
+        }
+    }
+
     func testPreCancelledJobRunsNoActions() {
         let job = RunLoopJob(.cancellable)
         job.cancel()

@@ -265,9 +265,13 @@ private let macosMinimizedFromWorkspaceKey = TreeNodeUserDataKey<String>(key: "m
 }
 
 @MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
-    for window in windows where window.lifeStatus == .alive {
-        let isMacosFullscreen = try await window.isMacosFullscreen(.cancellable)
-        let isMacosMinimized = try await (!isMacosFullscreen).andAsync { @MainActor @Sendable in try await window.isMacosMinimized(.cancellable) }
+    let cm = CancellationMode.cancellable
+    let liveWindows = windows.filter { $0.lifeStatus == .alive }
+    let states = try await liveWindows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
+    for (window, state) in zip(liveWindows, states) {
+        guard window.lifeStatus == .alive, window.nodeWorkspace === workspace else { continue }
+        let isMacosFullscreen = state == .nativeFullscreen
+        let isMacosMinimized = state == .nativeMinimized
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
             !config.automaticallyUnhideMacosHiddenApps && window.macAppUnsafe.nsApp.isHidden
         switch window.layoutReason {

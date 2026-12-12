@@ -78,7 +78,7 @@ final class MacApp: AbstractApp {
         if pid == myPid { return nil }
 
         if let existing = allAppsMap[pid] { return existing }
-        try checkCancellation()
+        try checkCancellation(.cancellable)
         if let wip = wipPids[pid] {
             try await wip.await(.cancellable)
             return allAppsMap[pid]
@@ -202,13 +202,13 @@ final class MacApp: AbstractApp {
                 // normalizeLayoutReason) can be stale, so re-check the live AX attribute right before
                 // acting instead of trusting state computed earlier in the same event.
                 guard window.get(Ax.minimizedAttr) != true else { return }
-                try job.checkCancellation()
-                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-                let didFocus = aeroMakeKeyWindow(pid, nativeWindowId)
-                UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
+                let didFocus = try performPrivateFocus(job: job, makeKey: {
+                    UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
+                    defer { UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey) }
+                    return aeroMakeKeyWindow(pid, nativeWindowId)
+                }, raise: { AXUIElementPerformAction(window, kAXRaiseAction as CFString) })
                 if didFocus {
                     Task.startUnstructured { @MainActor in recordPrivateFocusSuccess() }
-                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
                 } else {
                     // A single failure can be transient (e.g. the app is quitting), so fall back for this
                     // request only; the private path is switched off after several failures in a row.
@@ -217,7 +217,7 @@ final class MacApp: AbstractApp {
                         job: job,
                         setMain: { window.set(Ax.isMainAttr, true) },
                         raise: { AXUIElementPerformAction(window, kAXRaiseAction as CFString) },
-                        activate: { nsApp.activate(options: .activateIgnoringOtherApps) },
+                        activate: { nsApp.activateForFocus() },
                     )
                 }
             }
@@ -231,7 +231,7 @@ final class MacApp: AbstractApp {
         if (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
             (lastFocusedNativeWindowOpaqueId == windowId || windowsCount == 1)
         {
-            nsApp.activate(options: .activateIgnoringOtherApps)
+            nsApp.activateForFocus()
         } else {
             MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
                 // See the matching guard in the private-focus branch above: re-check live state, not stale caller state.
@@ -241,13 +241,15 @@ final class MacApp: AbstractApp {
                     job: job,
                     setMain: { window.set(Ax.isMainAttr, true) },
                     raise: { AXUIElementPerformAction(window, kAXRaiseAction as CFString) },
-                    activate: { nsApp.activate(options: .activateIgnoringOtherApps) },
+                    activate: {
+                        nsApp.activateForFocus()
+                    },
                 )
             }
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: CGPoint?, _ size: CGSize?, observedMinimumSize: ObservedMinimumSize, nativeGeometryGeneration: Int) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, observedMinimumSize: ObservedMinimumSize, nativeGeometryGeneration: Int) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
             try disableAnimations(app: axApp.threadGuarded, job) {
@@ -265,7 +267,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: CGPoint?, _ size: CGSize?) {
+    func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         let semaphore = DispatchSemaphore(value: 0)
         let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
@@ -386,6 +388,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
+        try await withWindow(windowId, cm) { window, job in
+            if window.get(Ax.isFullscreenAttr) == true { return .nativeFullscreen }
+            try job.checkCancellation()
+            if window.get(Ax.minimizedAttr) == true { return .nativeMinimized }
+            return .normal
+        }
+    }
+
     @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
         guard let nativeWindowId = windowIdMapping.forward[windowId] else { return nil }
         return try await AppBundle::getWindowLevel(forNativeId: nativeWindowId, cm)
@@ -395,7 +406,7 @@ final class MacApp: AbstractApp {
         frontmostAppBundleId: String?,
     ) async throws -> [MacApp: MacAppRefreshResult] {
         for app in MacApp.allAppsMap.values { // gc dead apps
-            try checkCancellation()
+            try checkCancellation(.cancellable)
             if app.isGone {
                 await app.destroy()
             }
@@ -411,13 +422,13 @@ final class MacApp: AbstractApp {
             }
             // Register new apps
             for nsApp in NSWorkspace.shared.runningApplications {
-                try checkCancellation()
+                try checkCancellation(.cancellable)
                 if nsApp.activationPolicy == .regular, let app = try await MacApp.getOrRegister(nsApp) {
                     refreshTheApp(app)
                 }
             }
             for app in MacApp.allAppsMap.values {
-                try checkCancellation()
+                try checkCancellation(.cancellable)
                 // "About this Mac" window, TouchID, and a lot of other utility windows
                 // We don't monitor them actively as we do for regular apps, but if a window of one of those utility
                 // apps got focused it will end up in allAppsMap
@@ -643,6 +654,24 @@ private let privateFocusFailureLimit = 3
     eprint("Private SkyLight focus disabled for this process (\(reason)); using the public focus path. Restart AeroSpace to retry")
 }
 
+extension NSRunningApplication {
+    func activateForFocus() {
+        if #available(macOS 14, *) {
+            activate()
+        } else {
+            activate(options: .activateIgnoringOtherApps)
+        }
+    }
+}
+
+func performPrivateFocus(job: RunLoopJob, makeKey: () -> Bool, raise: () -> Void) throws -> Bool {
+    try job.checkCancellation()
+    let didFocus = makeKey()
+    try job.checkCancellation()
+    if didFocus { raise() }
+    return didFocus
+}
+
 func performNativeFocus(
     job: RunLoopJob,
     setMain: () -> Void,
@@ -814,7 +843,7 @@ private func getAxRect(window: AXUIElement, job: RunLoopJob) throws -> Rect? {
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
 }
 
-private func setFrame(_ window: AXUIElement, _ topLeft: CGPoint?, _ size: CGSize?, _ job: RunLoopJob) throws {
+private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws {
     // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
     //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
     if let size { window.set(Ax.sizeAttr, size) }

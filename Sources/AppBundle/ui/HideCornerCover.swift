@@ -43,7 +43,7 @@ final class HideCornerCovers {
 struct HideCornerCoverSpot: Hashable {
     // The properties only feed the synthesized Hashable and Equatable
     // periphery:ignore
-    let monitorTopLeft: CGPoint
+    let monitorTopLeft: Point
     // periphery:ignore
     let corner: OptimalHideCorner
 }

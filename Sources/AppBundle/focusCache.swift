@@ -88,7 +88,7 @@ struct WorkspaceFocusHold: Equatable {
 /// nowhere until the user picks a window. AeroSpace ignores itself as the frontmost app, so its focus stays put.
 @MainActor func takeKeystrokesForEmptyWorkspace() {
     if isUnitTest || serverArgs.isReadOnly { return }
-    NSRunningApplication.current.activate(options: .activateIgnoringOtherApps)
+    NSRunningApplication.current.activateForFocus()
 }
 
 /// macOS reports one of the held workspace's windows, or, on a workspace the close left empty, AeroSpace itself

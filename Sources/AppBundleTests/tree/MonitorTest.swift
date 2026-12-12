@@ -33,7 +33,7 @@ final class MonitorTest: XCTestCase {
 
         assertEquals(Monitor.all.count, 2)
         assertEquals(right.visibleWorkspace, workspace)
-        _ = CGPoint(x: 100, y: 100).monitorApproximation // Used to die on the empty list
+        _ = Point(x: 100, y: 100).monitorApproximation // Used to die on the empty list
     }
 
     func testGeometryChangeAtSameCornerRefreshesMonitorInfo() {
@@ -144,7 +144,7 @@ final class MonitorTest: XCTestCase {
 
         // The display goes off and on again, and macOS moves the window meanwhile
         setMonitorInfosForTests([])
-        window.setAxFrame(CGPoint(x: 100, y: 100), CGSize(width: 800, height: 600))
+        window.setAxFrame(Point(x: 100, y: 100), CGSize(width: 800, height: 600))
         setMonitorInfosForTests([screen])
 
         // Its tile comes out the same as before, which used to skip the write and leave it where macOS put it

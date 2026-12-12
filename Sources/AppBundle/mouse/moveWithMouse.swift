@@ -26,7 +26,7 @@ func onWindowMoved(_ window: Window?, _ notif: String) async throws {
     }
     moveWithMouseTask?.cancel()
     moveWithMouseTask = Task.startUnstructured {
-        try checkCancellation()
+        try checkCancellation(.cancellable)
         try await runLightSession(.ax(notif), token) {
             try await moveWithMouse(window)
         }
@@ -116,7 +116,7 @@ func swapWindows(mruDominant window1: Window, _ window2: Window) {
     window1.bind(to: binding2.parent, adaptiveWeight: binding2.adaptiveWeight, index: binding2.index)
 }
 
-extension CGPoint {
+extension Point {
     @MainActor
     func findWindowRecursively(
         in tree: TilingContainer,

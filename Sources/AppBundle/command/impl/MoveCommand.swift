@@ -50,8 +50,8 @@ struct MoveCommand: Command {
                 }
                 let signedPixels = direction.isPositive ? pixels : -pixels
                 let newTopLeft = direction.orientation == .h
-                    ? CGPoint(x: rect.topLeftX + signedPixels, y: rect.topLeftY)
-                    : CGPoint(x: rect.topLeftX, y: rect.topLeftY + signedPixels)
+                    ? Point(x: rect.topLeftX + signedPixels, y: rect.topLeftY)
+                    : Point(x: rect.topLeftX, y: rect.topLeftY + signedPixels)
                 currentWindow.setAxFrame(newTopLeft, nil)
                 return .succ
             case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer:

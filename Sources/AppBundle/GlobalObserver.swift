@@ -69,7 +69,7 @@ enum GlobalObserver {
     /// mouse-down: by mouse-up a window being minimized may already have animated away from under the cursor
     @MainActor private static var mouseDownWasOnDesktop = false
 
-    @MainActor private static func isDesktop(at point: CGPoint) -> Bool {
+    @MainActor private static func isDesktop(at point: Point) -> Bool {
         let options = CGWindowListOption(arrayLiteral: .optionOnScreenOnly, .excludeDesktopElements)
         guard let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return true }
         return !infos.contains { info in
@@ -80,7 +80,7 @@ enum GlobalObserver {
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict)
             else { return false }
-            return bounds.contains(point)
+            return bounds.contains(point.asCGPoint)
         }
     }
 

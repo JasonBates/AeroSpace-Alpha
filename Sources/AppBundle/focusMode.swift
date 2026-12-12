@@ -172,7 +172,7 @@ final class FocusMode {
         FocusDimmer.shared.show(around: frame)
     }
 
-    func containsFocusedWindow(at point: CGPoint) -> Bool {
+    func containsFocusedWindow(at point: Point) -> Bool {
         guard let windowId,
               let window = Window.get(byId: windowId),
               let workspace = window.nodeWorkspace,

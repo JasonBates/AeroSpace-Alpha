@@ -102,7 +102,7 @@ private func shouldApplyAspectRatio(to root: TilingContainer) -> Bool {
 
 extension TreeNode {
     @MainActor
-    fileprivate func layoutRecursive(_ point: CGPoint, width: CGFloat, height: CGFloat, virtual: Rect, _ context: LayoutContext) async throws {
+    fileprivate func layoutRecursive(_ point: Point, width: CGFloat, height: CGFloat, virtual: Rect, _ context: LayoutContext) async throws {
         let physicalRect = Rect(topLeftX: point.x, topLeftY: point.y, width: width, height: height)
         switch nodeCases {
             case .monitor(let it):
@@ -115,12 +115,16 @@ extension TreeNode {
                 try await workspace.rootTilingContainer.layoutRecursive(point, width: width, height: height, virtual: virtual, context)
                 try await workspace.floatingWindowsContainer.layoutRecursive(point, width: width, height: height, virtual: virtual, context)
             case .floatingWindowsContainer(let container):
-                for window in container.children.filterIsInstance(of: Window.self) {
-                    if window.isAwaitingOnWindowDetected || window.lifeStatus != .alive { continue }
+                let windows = container.children.filterIsInstance(of: Window.self).filter { !$0.isAwaitingOnWindowDetected && $0.lifeStatus == .alive }
+                // todo make it parallel among different workspaces. Get rid of 'try await'
+                let cm = CancellationMode.cancellable
+                let rects = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getAxRect(cm) } // Probably not idempotent
+                for (window, windowRect) in zip(windows, rects) {
+                    guard window.parent === container, window.lifeStatus == .alive, !window.isAwaitingOnWindowDetected else { continue }
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
-                    if window.windowId == currentlyManipulatedWithMouseWindowId { continue } // Follows the pointer
-                    try await window.layoutFloatingWindow(context) // todo make it parallel. Get rid of 'try await'
+                    if window.windowId == currentlyManipulatedWithMouseWindowId { continue }
+                    window.layoutFloatingWindow(context, windowRect)
                 }
             case .window(let window):
                 if window.isAwaitingOnWindowDetected || window.lifeStatus != .alive { break }
@@ -180,13 +184,12 @@ private struct LayoutContext {
 
 extension Window {
     @MainActor
-    fileprivate func layoutFloatingWindow(_ context: LayoutContext) async throws {
+    fileprivate func layoutFloatingWindow(_ context: LayoutContext, _ windowRect: Rect?) {
         if let focusFrame = FocusMode.shared.frame(for: self, in: context.workspace) {
             setAxFrame(focusFrame.topLeftCorner, focusFrame.size)
             return
         }
         let workspace = context.workspace
-        let windowRect = try await getAxRect(.cancellable) // Probably not idempotent
         let currentMonitor = windowRect?.center.monitorApproximation
         if let currentMonitor, let windowRect, workspace != currentMonitor.visibleWorkspace {
             let windowTopLeftCorner = windowRect.topLeftCorner
@@ -202,7 +205,7 @@ extension Window {
             newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
             newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
 
-            setAxFrame(CGPoint(x: newX, y: newY), nil)
+            setAxFrame(Point(x: newX, y: newY), nil)
         }
         if isFullscreen {
             layoutFullscreen(context)
@@ -229,7 +232,7 @@ extension TilingContainer {
     }
 
     @MainActor
-    fileprivate func layoutTiles(_ point: CGPoint, width: CGFloat, height: CGFloat, virtual: Rect, _ context: LayoutContext) async throws {
+    fileprivate func layoutTiles(_ point: Point, width: CGFloat, height: CGFloat, virtual: Rect, _ context: LayoutContext) async throws {
         var point = point
         var virtualPoint = virtual.topLeftCorner
         let children = layoutChildren(adaptiveLayoutEnabled: context.adaptiveLayoutEnabled)
@@ -339,7 +342,7 @@ extension TilingContainer {
     }
 
     @MainActor
-    fileprivate func layoutAccordion(_ point: CGPoint, width: CGFloat, height: CGFloat, virtual: Rect, _ context: LayoutContext) async throws {
+    fileprivate func layoutAccordion(_ point: Point, width: CGFloat, height: CGFloat, virtual: Rect, _ context: LayoutContext) async throws {
         guard let mostRecentChild = mostRecentInhabitedChild else { return }
         let children = layoutChildren(adaptiveLayoutEnabled: context.adaptiveLayoutEnabled)
         adaptiveLayoutProportionCache = AdaptiveLayoutProportionCache(
@@ -373,7 +376,7 @@ extension TilingContainer {
             switch orientation {
                 case .h:
                     try await child.layoutRecursive(
-                        point + CGPoint(x: lPadding, y: 0),
+                        point + Point(x: lPadding, y: 0),
                         width: width - rPadding - lPadding,
                         height: height,
                         virtual: virtual,
@@ -381,7 +384,7 @@ extension TilingContainer {
                     )
                 case .v:
                     try await child.layoutRecursive(
-                        point + CGPoint(x: 0, y: lPadding),
+                        point + Point(x: 0, y: lPadding),
                         width: width,
                         height: max(0.000_001, height - lPadding - rPadding),
                         virtual: virtual,

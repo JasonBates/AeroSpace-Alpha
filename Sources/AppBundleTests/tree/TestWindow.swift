@@ -63,7 +63,7 @@ final class TestWindow: Window, CustomStringConvertible {
         return reply
     }
 
-    override func setAxFrame(_ topLeft: CGPoint?, _ size: CGSize?) {
+    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         let callback = onSetAxFrame
         onSetAxFrame = nil
         MainActor.assumeIsolated { callback?() }

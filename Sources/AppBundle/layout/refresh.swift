@@ -36,8 +36,10 @@ func scheduleCancellableCompleteRefreshSession(
     optimisticallyPreLayoutWorkspaces: Bool = false,
 ) {
     activeRefreshTask?.cancel()
+    let prev = activeRefreshTask
     activeRefreshTask = Task.startUnstructured { @MainActor in
-        try checkCancellation()
+        _ = await prev?.result
+        try checkCancellation(.cancellable)
         await runHeavyCompleteRefreshSession(
             event,
             assumeCancellable: true,
@@ -88,7 +90,6 @@ func runLightSession<T>(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     activeRefreshTask?.cancel() // Give priority to runSession
-    activeRefreshTask = nil
     return try await $refreshSessionEvent.withValue(event) {
         try await syncFocusFromMacOs(.cancellable)
         let focusBefore = globalFocus.windowOrNil
@@ -189,7 +190,7 @@ private func layoutWorkspaces() async throws {
     await FocusMode.shared.syncWithFocus()
     let monitors = globalUnsortedMonitorInfos
     let spots = hideSpots(monitors.map(\.rect))
-    var monitorToHideSpot: [CGPoint: (corner: OptimalHideCorner, monitor: MonitorInfo)] = [:]
+    var monitorToHideSpot: [Point: (corner: OptimalHideCorner, monitor: MonitorInfo)] = [:]
     for (monitor, spot) in zip(monitors, spots) {
         monitorToHideSpot[monitor.rect.topLeftCorner] = (spot.corner, monitors[spot.monitorIndex])
     }
