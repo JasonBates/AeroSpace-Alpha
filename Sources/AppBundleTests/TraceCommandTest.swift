@@ -4,14 +4,7 @@ import XCTest
 
 @MainActor
 final class TraceCommandTest: XCTestCase {
-    private struct Reading: Decodable {
-        struct Entry: Decodable {}
-        let recording: Bool
-        let dropped: Int
-        let events: [Entry]
-    }
-
-    private func read(_ action: String) async throws -> Reading {
+    private func read(_ action: String) async throws -> WindowTrace.Snapshot {
         let args = ["debug-windows", "--trace", action]
         let command = try XCTUnwrap(parseCommand(args).cmdOrNil)
         let request = ClientRequest(args: args, stdin: "", windowId: nil, workspace: nil)
@@ -20,7 +13,23 @@ final class TraceCommandTest: XCTestCase {
         XCTAssertNil(activeRefreshTask)
         let json = result.stdout
         XCTAssertFalse(json.contains("private-project"))
-        return try JSONDecoder().decode(Reading.self, from: Data(json.utf8))
+        return try JSONDecoder().decode(WindowTrace.Snapshot.self, from: Data(json.utf8))
+    }
+
+    func testTraceReturnsMonotonicTimesAndActualDimensions() async throws {
+        defer { WindowTrace.clear() }
+        _ = try await read("start")
+        let frame = WindowTrace.begin(.frame, 101, reason: .resize, requested: .init(nil, CGSize(width: 610, height: 430)))
+        frame?.finish(.accepted, observed: .init(nil, CGSize(width: 700, height: 430)))
+        WindowTrace.focusChanged(from: 101, to: 102)
+        let result = try await read("stop")
+        let resize = try XCTUnwrap(result.events.first)
+        let focus = try XCTUnwrap(result.events.last)
+        XCTAssertEqual(resize.requested?.width, 610)
+        XCTAssertEqual(resize.observed?.width, 700)
+        XCTAssertEqual(resize.observed?.height, 430)
+        XCTAssertEqual(focus.operation, .focus)
+        XCTAssertLessThanOrEqual(resize.elapsedMs, focus.elapsedMs)
     }
 
     func testTraceCannotStartAnInteractiveRecordingByMistake() {
