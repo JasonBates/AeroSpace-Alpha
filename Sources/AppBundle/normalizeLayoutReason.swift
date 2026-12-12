@@ -269,7 +269,12 @@ private let macosMinimizedFromWorkspaceKey = TreeNodeUserDataKey<String>(key: "m
     let liveWindows = windows.filter { $0.lifeStatus == .alive }
     let states = try await liveWindows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
     for (window, state) in zip(liveWindows, states) {
-        guard window.lifeStatus == .alive, window.nodeWorkspace === workspace else { continue }
+        guard window.lifeStatus == .alive else { continue }
+        if window.parent === macosMinimizedWindowsContainer {
+            guard unminimizeWorkspace(for: window) === workspace else { continue }
+        } else if window.nodeWorkspace !== workspace {
+            continue
+        }
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
