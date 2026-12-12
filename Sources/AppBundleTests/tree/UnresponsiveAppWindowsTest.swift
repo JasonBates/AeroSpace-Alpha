@@ -7,27 +7,37 @@ import XCTest
 final class UnresponsiveAppWindowsTest: XCTestCase {
     func testRespondingWindowIsAlive() {
         var isAppUnresponsive = false
-        XCTAssertTrue(isAlive(.success, windowStillExists: false, &isAppUnresponsive))
+        XCTAssertTrue(isAlive(.succ(1), windowStillExists: false, &isAppUnresponsive))
         XCTAssertFalse(isAppUnresponsive)
     }
 
     func testClosedWindowIsDead() {
         var isAppUnresponsive = false
-        XCTAssertFalse(isAlive(.invalidUIElement, windowStillExists: true, &isAppUnresponsive))
-        XCTAssertFalse(isAlive(.failure, windowStillExists: true, &isAppUnresponsive))
+        XCTAssertFalse(isAlive(.fail, windowStillExists: true, &isAppUnresponsive))
+        XCTAssertFalse(isAlive(.fail, windowStillExists: nil, &isAppUnresponsive))
         XCTAssertFalse(isAppUnresponsive)
     }
 
     func testTimedOutWindowThatStillExistsIsKeptEvenWhenOffScreen() {
         var isAppUnresponsive = false
-        XCTAssertTrue(isAlive(.cannotComplete, windowStillExists: true, &isAppUnresponsive))
+        XCTAssertTrue(isAlive(.timeout, windowStillExists: true, &isAppUnresponsive))
         XCTAssertTrue(isAppUnresponsive)
     }
 
     func testTimedOutWindowAbsentFromWindowServerIsDead() {
         var isAppUnresponsive = false
-        XCTAssertFalse(isAlive(.cannotComplete, windowStillExists: false, &isAppUnresponsive))
+        XCTAssertFalse(isAlive(.timeout, windowStillExists: false, &isAppUnresponsive))
         XCTAssertTrue(isAppUnresponsive)
+    }
+
+    // Upstream ee3ef3f2 (AX timeout 2/n) keeps every window whose AX read timed out. The fork asks the
+    // WindowServer instead; when that can't answer either, nothing is known, so the window must be kept
+    func testTimedOutWindowIsKeptWhenWindowServerCannotAnswer() {
+        var isAppUnresponsive = false
+        XCTAssertTrue(isAlive(.timeout, windowStillExists: nil, &isAppUnresponsive))
+        XCTAssertTrue(isAppUnresponsive)
+        // The rest of the app's windows skip AX and get the same answer
+        XCTAssertTrue(isAlive(.fail, windowStillExists: nil, &isAppUnresponsive))
     }
 
     func testNoMoreAxRequestsOnceTheAppTimedOut() {
@@ -35,7 +45,7 @@ final class UnresponsiveAppWindowsTest: XCTestCase {
         var axRequests = 0
         let alive = isTrackedWindowAlive(
             isAppUnresponsive: &isAppUnresponsive,
-            containingWindowIdError: { axRequests += 1; return .success },
+            containingWindowId: { axRequests += 1; return .succ(1) },
             windowStillExists: { true },
         )
         XCTAssertTrue(alive)
@@ -53,10 +63,10 @@ final class UnresponsiveAppWindowsTest: XCTestCase {
     }
 }
 
-private func isAlive(_ error: AXError, windowStillExists: Bool, _ isAppUnresponsive: inout Bool) -> Bool {
+private func isAlive(_ windowId: AxResult<CGWindowID>, windowStillExists: Bool?, _ isAppUnresponsive: inout Bool) -> Bool {
     isTrackedWindowAlive(
         isAppUnresponsive: &isAppUnresponsive,
-        containingWindowIdError: { error },
+        containingWindowId: { windowId },
         windowStillExists: { windowStillExists },
     )
 }

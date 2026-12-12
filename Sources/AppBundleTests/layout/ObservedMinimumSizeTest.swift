@@ -31,6 +31,14 @@ final class ObservedMinimumSizeTest: XCTestCase {
         )
     }
 
+    func testSizeIsNotLearnedAfterASizeWriteTimedOut() {
+        assertTrue(canLearnMinimumSize(afterSizeWrites: [.succ(()), .succ(())]))
+        assertTrue(canLearnMinimumSize(afterSizeWrites: [.fail])) // Refused: the size read back is the app's answer
+        assertFalse(canLearnMinimumSize(afterSizeWrites: [.timeout]))
+        assertFalse(canLearnMinimumSize(afterSizeWrites: [.succ(()), .timeout]))
+        assertFalse(canLearnMinimumSize(afterSizeWrites: [.timeout, .succ(())]))
+    }
+
     func testAdaptiveColumnGrowsToTheAppMinimumInsteadOfOverlappingItsNeighbour() async throws {
         config.adaptiveLayout.enabled = .constant(true)
         let workspace = globalFocus.workspace

@@ -234,7 +234,7 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
                 tileLast = unknown + tileLast
             }
             for window in tileLast {
-                try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
+                _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
             }
         }
         if restoredOnMonitor {
@@ -381,7 +381,7 @@ private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowId
     if placement.isFloating {
         window.bindAsFloatingWindow(to: workspace)
     } else {
-        try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
+        _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
     }
     announceDetectedWindow(window)
     return true

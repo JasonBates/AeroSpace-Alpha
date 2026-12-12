@@ -78,10 +78,15 @@ final class TestWindow: Window, CustomStringConvertible {
         )
     }
 
-    override func isMacosFullscreenIfAnswered(_ cm: CancellationMode) async throws -> Bool? { macosStateReadTimesOutForTest ? nil : isMacosFullscreenForTest }
-    override func isMacosMinimizedIfAnswered(_ cm: CancellationMode) async throws -> Bool? { macosStateReadTimesOutForTest ? nil : isMacosMinimizedForTest }
-    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
-    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { isMacosMinimizedForTest }
+    // Like MacWindow, the Bool readers take a timeout for false
+    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest && !macosStateReadTimesOutForTest }
+    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { isMacosMinimizedForTest && !macosStateReadTimesOutForTest }
+    override func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
+        macosStateReadTimesOutForTest ? .timeout : .succ(isMacosFullscreenForTest)
+    }
+    override func isMacosMinimizedOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
+        macosStateReadTimesOutForTest ? .timeout : .succ(isMacosMinimizedForTest)
+    }
 
     override func setNativeFullscreen(_ value: Bool) {
         isMacosFullscreenForTest = value

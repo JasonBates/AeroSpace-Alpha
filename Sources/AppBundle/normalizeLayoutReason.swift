@@ -251,23 +251,53 @@ private let macosMinimizedFromWorkspaceKey = TreeNodeUserDataKey<String>(key: "m
     return workspace.isVisible ? workspace : workspace.workspaceMonitorInfo.visibleWorkspace
 }
 
+enum PopupRevalidation: Equatable {
+    case promote
+    case keep
+    case keepAndRetry
+}
+
+/// A window taken for a popup becomes a window once the heuristic says so. On a timeout it stays a popup until
+/// the app answers: promoting it, or keeping it for good, would both be a guess that sticks (upstream 2a0035f5)
+func popupRevalidation(isWindow: ResOrTimeout<Bool>) -> PopupRevalidation {
+    switch isWindow {
+        case .succ(true): .promote
+        case .succ(false): .keep
+        case .timeout: .keepAndRetry
+    }
+}
+
 @MainActor private func validateStillPopups() async throws {
     for node in macosPopupWindowsContainer.children {
         let popup = (node as! MacWindow)
         let windowLevel = try await popup.getWindowLevel(.cancellable)
-        if try await popup.isWindowHeuristic(windowLevel, .cancellable) {
-            try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable)
-            if try await !restorePersistedPlacementIfNeeded(newlyDetectedWindow: popup) {
-                await runOnWindowDetected(ifConventional: popup)
-            }
+        switch popupRevalidation(isWindow: try await popup.isWindowHeuristic(windowLevel, .cancellable)) {
+            case .promote: break
+            case .keep: continue
+            case .keepAndRetry:
+                scheduleEnumerationRetry(.window(popup.windowId))
+                continue
+        }
+        guard case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) else {
+            scheduleEnumerationRetry(.window(popup.windowId))
+            continue
+        }
+        if try await !restorePersistedPlacementIfNeeded(newlyDetectedWindow: popup) {
+            await runOnWindowDetected(ifConventional: popup)
         }
     }
 }
 
 @MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
     for window in windows where window.lifeStatus == .alive {
-        let isMacosFullscreen = try await window.isMacosFullscreen(.cancellable)
-        let isMacosMinimized = try await (!isMacosFullscreen).andAsync { @MainActor @Sendable in try await window.isMacosMinimized(.cancellable) }
+        // A timed out read decides nothing this pass. Read as "no", it would take a window that macOS still has in
+        // native fullscreen or minimized out of its container: the fullscreen restore point would be spent, and a
+        // window minimized again would lose the workspace it came from
+        guard case .succ(let state) = try await readMacosNativeState(window) else {
+            scheduleEnumerationRetry(.window(window.windowId))
+            continue
+        }
+        let (isMacosFullscreen, isMacosMinimized) = (state.isFullscreen, state.isMinimized)
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
             !config.automaticallyUnhideMacosHiddenApps && window.macAppUnsafe.nsApp.isHidden
         switch window.layoutReason {
@@ -290,6 +320,12 @@ private let macosMinimizedFromWorkspaceKey = TreeNodeUserDataKey<String>(key: "m
                 }
         }
     }
+}
+
+@MainActor private func readMacosNativeState(_ window: Window) async throws -> ResOrTimeout<(isFullscreen: Bool, isMinimized: Bool)> {
+    guard case .succ(let isFullscreen) = try await window.isMacosFullscreenOrTimeout(.cancellable) else { return .timeout }
+    if isFullscreen { return .succ((isFullscreen: true, isMinimized: false)) }
+    return try await window.isMacosMinimizedOrTimeout(.cancellable).map { (isFullscreen: false, isMinimized: $0) }
 }
 
 @MainActor
@@ -318,14 +354,21 @@ func exitMacOsNativeUnconventionalState(
     if window.cleanUserData(key: macosNativeFullscreenRestorePointKey)?.restore(window: window, workspace: workspace) == true {
         return
     }
+    var relayoutResult: ResOrTimeout<Void> = .succ(())
     switch prevParentKind {
         case .floatingWindowsContainer:
             window.bindAsFloatingWindow(to: workspace)
         case .tilingContainer:
-            try await window.relayoutWindow(on: workspace, cm, forceTile: true)
+            relayoutResult = try await window.relayoutWindow(on: workspace, cm, forceTile: true)
         case .macosPopupWindowsContainer: // Since the window was minimized/fullscreened it was mistakenly detected as popup. Relayout the window
-            try await window.relayoutWindow(on: workspace, cm)
+            relayoutResult = try await window.relayoutWindow(on: workspace, cm)
         case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
-            try await window.relayoutWindow(on: workspace, cm)
+            relayoutResult = try await window.relayoutWindow(on: workspace, cm)
+    }
+    if case .timeout = relayoutResult {
+        // The window is still where macOS parked it. Keep the reason, so that the next normalization exits again.
+        // A window parked in the minimized container keeps the workspace it was minimized from (user data)
+        window.layoutReason = .macos(prevParentKind: prevParentKind)
+        scheduleEnumerationRetry(.window(window.windowId))
     }
 }
