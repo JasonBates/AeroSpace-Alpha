@@ -44,7 +44,7 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
     let reading = NativeFocusReading(windowId: nativeFocused?.windowId, held: held)
     if reading != lastNativeFocusReading {
         var isAdopted = true
-        if held {
+        if reading.held {
             // Keep the workspace, and take the keystrokes from the parked window macOS keyed
             if let window = globalFocus.windowOrNil {
                 window.nativeFocus()
@@ -66,7 +66,7 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
         }
         if isAdopted { lastNativeFocusReading = reading }
     }
-    (nativeFocused?.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
+    (nativeFocused?.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = reading.windowId
 }
 
 /// A window closing never changes the workspace. When the focused window leaves a workspace, macOS hands
