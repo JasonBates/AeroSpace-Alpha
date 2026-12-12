@@ -58,14 +58,57 @@ todo
 
 ../Sources/AppBundle/config/
 
-## Tree Model subsystem
+## Desktop updates in Alpha 2.0
 
-todo
+A desktop update starts with an event such as a key binding, a command from
+the CLI or a notification from macOS. These are the boundaries within
+[AppBundle](../Sources/AppBundle).
 
-../Sources/AppBundle/tree/
+1. [DesktopSessionCoordinator](../Sources/AppBundle/runtime/DesktopSessionCoordinator.swift)
+   admits one desktop session at a time across asynchronous reads. Commands
+   wait in arrival order. The latest background refresh replaces earlier
+   requests. A retry shares a pending refresh. Cancellation must finish
+   before a command can take over. A slow app can still delay this handoff.
+   Shell commands and callbacks already inside a session run directly.
+   Enqueuing them and waiting for a second session would deadlock.
+2. The [window tree](../Sources/AppBundle/tree) owns logical identity,
+   monitor and workspace membership, focus history and tile weights.
+   A native tab switch can replace the underlying macOS window while its
+   logical ID stays the same. The native geometry generation changes on
+   replacement so a late reply cannot move the new tab. Debug builds check
+   tree membership after successful full layouts.
+3. [Layout planning](../Sources/AppBundle/layout/layoutRecursive.swift)
+   walks the tree synchronously. It computes intended frames and weight
+   updates without issuing macOS window writes. The virtual rectangles
+   include each tile's share of the gaps. The physical rectangles describe
+   what to display. [Geometry functions](../Sources/AppBundle/layout/LayoutGeometry.swift)
+   can run without the window server.
+4. [Layout application](../Sources/AppBundle/layout/LayoutApplication.swift)
+   commits the plan, observes floating windows in parallel and rechecks
+   their workspace, parent, native generation and most recent write before
+   applying the results. A user drag or a newer command can supersede a plan.
+5. [Native operations](../Sources/AppBundle/platform) submit work to the
+   owning application's thread. A successful macOS write means the request
+   was accepted. Only a separate observation establishes the resulting
+   size. Keep the number of reads independent of whether tracing is active.
 
-## Layout subsystem
+## Alpha features
 
-todo
+The [Alpha feature folders](../Sources/AppBundle/alpha) share one Swift
+target with the window tree. They separate policy from its callers and
+preserve the existing configuration keys and persisted layout format.
 
-../Sources/AppBundle/layout/
+| Feature | Where it takes effect |
+|---|---|
+| AdaptiveLayout | Determines the usable workspace area and width for the current display. |
+| IndependentResize | Resizes a column without taking width from its neighbours when space allows. |
+| FocusMode | Supplies a temporary frame and dimming while preserving the underlying tiles. |
+| FocusBorder | Draws the focus outline using the observed frame. |
+| EnhancedFocus | Decides whether to adopt a macOS focus change, including when a window just closed. |
+| LayoutPersistence | Restores placements for the same running windows and keeps late arrivals separate from ordinary closes. |
+
+The [integration test](../Sources/AppBundleTests/AlphaSessionIntegrationTest.swift)
+queues changes to focus and Focus Mode across two displays while refresh
+requests accumulate. The [window trace tests](../Sources/AppBundleTests/TraceCommandTest.swift)
+exercise the diagnostic commands through server dispatch. Neither requires
+controlling a real desktop.
