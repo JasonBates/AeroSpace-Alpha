@@ -51,6 +51,7 @@ final class DisplayStressTest: XCTestCase {
         try await workspace.layoutWorkspace()
         try await day.assertFrames([left, right], equalTo: frames)
     }
+
     func testRepeatedPortraitLayoutSuppressesUnchangedFrames() async throws {
         config.adaptiveLayout.enabled = .constant(true)
         let portrait = LifecycleMonitor(
@@ -71,6 +72,7 @@ final class DisplayStressTest: XCTestCase {
         try await day.assertFrames([left, right], equalTo: frames)
         XCTAssertEqual([left, right].map(\.setAxFrameCallCountForTest), writes)
     }
+
     func testUnplugPreservesUnequalProportionsWhenOrdinaryShrinkWouldCollapseATile() async throws {
         config.adaptiveLayout.enabled = .constant(false)
         config.gaps.inner.horizontal = .constant(20)
@@ -130,5 +132,93 @@ final class DisplayStressTest: XCTestCase {
         for _ in 0 ..< 2 { try await workspace.layoutWorkspace() }
         XCTAssertEqual(left.getWeight(.h), 500)
         XCTAssertEqual(right.getWeight(.h), 300)
+    }
+
+    func testCancelLiveResizeDuringWakeAndRestorePortraitWorkspace() async throws {
+        config.adaptiveLayout.enabled = .constant(true)
+        config.gaps.inner.horizontal = .constant(13)
+        let portrait = LifecycleMonitor(
+            monitorAppKitNsScreenScreensId: 2, name: "Portrait",
+            rect: Rect(topLeftX: -901, topLeftY: -593, width: 901, height: 1601), isMain: false,
+        )
+        var docked = portrait
+        docked.visibleFrame = Rect(topLeftX: -851, topLeftY: -562, width: 851, height: 1570)
+        let day = LifecycleScenario(monitors: [compact, portrait])
+        let home = compact.visibleWorkspace
+        day.open(in: home.rootTilingContainer)
+        let workspace = Workspace.get(byName: "portrait")
+        XCTAssertTrue(portrait.setVisibleWorkspace(workspace))
+        let left = day.open(in: workspace.rootTilingContainer)
+        let right = day.open(in: workspace.rootTilingContainer)
+        try await day.command("focus --window-id \(left.windowId)")
+        let original = try await day.frames([left, right])
+        for cycle in 0 ..< 12 {
+            MouseDragTarget.beginGesture()
+            left.setAxFrame(nil, CGSize(width: original[0].width + CGFloat(20 + cycle), height: original[0].height))
+            try await resizeWithMouse(left)
+            XCTAssertEqual(currentlyManipulatedWithMouseWindowId, left.windowId)
+            XCTAssertGreaterThan(left.getWeight(.h), right.getWeight(.h))
+            let pending = MouseDragTarget(left)
+            try await day.step("screen list empty \(cycle)") { setMonitorInfosForTests([]) }
+            try await day.step("laptop alone \(cycle)") { setMonitorInfosForTests([compact]) }
+            XCTAssertTrue(compact.visibleWorkspace === workspace)
+            XCTAssertTrue(globalFocus.windowOrNil === left)
+            try await day.command("balance-sizes")
+            XCTAssertNil(currentlyManipulatedWithMouseWindowId)
+            let balanced = try await day.frames([left, right])
+            XCTAssertEqual(balanced[0].width, balanced[1].width, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(balanced[0].minX, compact.visibleRect.minX)
+            XCTAssertLessThanOrEqual(balanced[1].maxX, compact.visibleRect.maxX)
+            try await resizeWithMouse(left, target: pending)
+            XCTAssertNil(currentlyManipulatedWithMouseWindowId)
+            try await resetManipulatedWithMouseIfPossible()
+            try await day.step("portrait returns with Dock \(cycle)") { setMonitorInfosForTests([docked, compact]) }
+            XCTAssertTrue(docked.visibleWorkspace === workspace)
+            XCTAssertTrue(compact.visibleWorkspace === home)
+            let shifted = try await day.frames([left, right])
+            XCTAssertGreaterThanOrEqual(shifted[0].minX, docked.visibleRect.minX)
+            XCTAssertLessThanOrEqual(shifted[1].maxX, docked.visibleRect.maxX)
+            XCTAssertEqual(shifted[0].maxX + 13, shifted[1].minX, accuracy: 0.001)
+            try await day.step("Dock hidden again \(cycle)") {
+                monitorInfosForTests = [compact, portrait]
+                gcMonitors()
+            }
+            XCTAssertTrue(globalFocus.windowOrNil === left)
+            XCTAssertNil(workspaceNameToHomeMonitorPoint[workspace.name])
+            try await day.assertFrames([left, right], equalTo: original)
+        }
+        day.report("portrait-wake-cancel-resize")
+    }
+
+    func testRepeatedNormalLayoutAcrossDisplaySizesAndUnachievableMinimums() async throws {
+        config.adaptiveLayout.enabled = .constant(false)
+        let day = LifecycleScenario(monitors: [compact, external])
+        let workspace = Workspace.get(byName: "external")
+        XCTAssertTrue(external.setVisibleWorkspace(workspace))
+        let windows = (0 ..< 7).map { _ in day.open(in: workspace.rootTilingContainer) }
+        for (index, window) in windows.enumerated() {
+            window.observedMinimumSize = ObservedMinimumSize(width: CGFloat(150 + index * 25))
+        }
+        for gap in [0, 17, 91] {
+            config.gaps.inner.horizontal = .constant(gap)
+            for width: CGFloat in [1920, 723, 320, 851, 1366, 393, 1920] {
+                let context = "gap=\(gap), width=\(width)"
+                let display = LifecycleMonitor(
+                    monitorAppKitNsScreenScreensId: 2, name: "External",
+                    rect: Rect(topLeftX: -1920, topLeftY: -307, width: width, height: 1080), isMain: false,
+                )
+                setMonitorInfosForTests([compact, display])
+                try await workspace.layoutWorkspace()
+                let frames = try await day.frames(windows)
+                XCTAssertEqual(frames[0].minX, display.rect.minX, accuracy: 0.001, context)
+                XCTAssertEqual(frames[6].maxX, display.rect.maxX, accuracy: 0.001, context)
+                XCTAssertTrue(frames.allSatisfy { $0.width >= 0.999 }, context)
+                for (left, right) in zip(frames, frames.dropFirst()) {
+                    XCTAssertLessThanOrEqual(left.maxX, right.minX + 0.001, context)
+                }
+                for _ in 0 ..< 8 { try await workspace.layoutWorkspace() }
+                try await day.assertFrames(windows, equalTo: frames)
+            }
+        }
     }
 }
