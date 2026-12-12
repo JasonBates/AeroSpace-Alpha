@@ -73,33 +73,6 @@ func tileInset(index: Int, count: Int, gap: CGFloat) -> CGFloat {
     return gap - (index == 0 ? gap / 2 : 0) - (index == count - 1 ? gap / 2 : 0)
 }
 
-/// Preserve an adaptive split when its container changes size. When scaling the whole tile
-/// would leave no content, scale the content alone and put each fixed gap back afterwards.
-func adaptiveTileWeights(
-    _ weights: [CGFloat],
-    dimension: CGFloat,
-    gap: CGFloat,
-    sameChildrenResized: Bool,
-) -> [CGFloat] {
-    let total = weights.reduce(0, +)
-    guard total > 0, weights.allSatisfy({ $0 > 0 }) else { return weights }
-    let delta = (dimension - total) / CGFloat(weights.count)
-    guard sameChildrenResized || weights.indices.contains(where: { index in
-        weights[index] + delta <= tileInset(index: index, count: weights.count, gap: gap)
-    }) else { return weights }
-
-    let scale = dimension / total
-    let proportional = weights.map { $0 * scale }
-    let insets = weights.indices.map { tileInset(index: $0, count: weights.count, gap: gap) }
-    guard zip(proportional, insets).contains(where: { $0 <= $1 }) else { return proportional }
-    let content = zip(weights, insets).map(-)
-    let available = dimension - insets.reduce(0, +)
-    let totalContent = content.reduce(0, +)
-    guard available > 0, totalContent > 0, content.allSatisfy({ $0 > 0 }) else { return proportional }
-    let contentScale = available / totalContent
-    return zip(content, insets).map { weight, inset in inset + weight * contentScale }
-}
-
 enum TiledPlacement: Equatable {
     case tile(Rect)
     case focus(Rect)

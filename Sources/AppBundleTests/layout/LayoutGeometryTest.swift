@@ -27,12 +27,11 @@ final class LayoutGeometryTest: XCTestCase {
                 let desired = (1 ... count).map { CGFloat($0 * 97) }
                 let gap = CGFloat(7)
                 let adjusted = adaptiveTileWeights(desired, dimension: CGFloat(width), gap: gap, sameChildrenResized: true)
-                let weights = horizontalTileWeights(
-                    desired: adjusted,
-                    minimums: Array(repeating: 40, count: count),
-                    width: CGFloat(width),
-                    gap: gap,
-                    adaptive: true,
+                let weights = adaptiveRawAllocation(
+                    desiredRawWidths: adjusted,
+                    minimumPhysicalWidths: Array(repeating: 40, count: count),
+                    gapInsets: desired.indices.map { tileInset(index: $0, count: count, gap: gap) },
+                    total: CGFloat(width),
                 )
                 let tiles = region.tiles(axis: .h, weights: weights, gap: gap, adaptive: true)
                 XCTAssertEqual(tiles.count, count)

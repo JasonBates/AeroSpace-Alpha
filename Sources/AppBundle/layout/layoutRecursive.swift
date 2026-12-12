@@ -5,106 +5,17 @@ extension Workspace {
     @MainActor
     func planTiling() -> TilingPlan? {
         guard !isEffectivelyEmpty else { return nil }
-        var widthAdjustment = adaptiveWidthAdjustment
-        let rect = workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-        let adaptiveLayoutEnabled = config.adaptiveLayout.enabled.getValue(for: workspaceMonitorInfo)
-        var layoutRect = rect
-        if adaptiveLayoutEnabled {
-            if let footprint = rootTilingContainer.tilingFootprint {
-                layoutRect = adaptiveWorkspaceRect(available: rect, footprint: footprint, config: config.adaptiveLayout)
-                if widthAdjustment?.columns != footprint.columns {
-                    widthAdjustment = nil
-                }
-                let width: CGFloat
-                if footprint.columns == 1, let loneWindow = loneAdaptiveWindow {
-                    // Resize offsets use the configured width. Apply the learned minimum only
-                    // after the offset, so it cannot inflate an absolute resize a second time.
-                    width = loneWindow.singleWindowWidth(base: layoutRect.width, available: rect.width)
-                } else {
-                    let horizontalGap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: workspaceMonitorInfo).inner.horizontal)
-                    width = adaptiveExpandedWorkspaceWidth(
-                        normalWidth: adaptiveAdjustedNormalWidth(
-                            normalWidth: layoutRect.width,
-                            availableWidth: rect.width,
-                            footprint: footprint,
-                        ),
-                        availableWidth: rect.width,
-                        root: rootTilingContainer,
-                        config: config.adaptiveLayout,
-                        horizontalGap: horizontalGap,
-                    )
-                }
-                layoutRect = Rect(
-                    topLeftX: rect.topLeftX + (rect.width - width) / 2,
-                    topLeftY: layoutRect.topLeftY,
-                    width: width,
-                    height: layoutRect.height,
-                )
-            }
-        } else if shouldApplyAspectRatio(to: rootTilingContainer),
-                  let constrainedWidth = config.singleWindowWidth(
-                      monitorWidth: workspaceMonitorInfo.width,
-                      availableWidth: rect.width,
-                      height: rect.height - 1,
-                  )
-        {
-            let loneWindow = rootTilingContainer.hasSingleLeafWindowRecursive
-                ? rootTilingContainer.allInhabitedLeafWindowsRecursive.first : nil
-            let targetWidth = loneWindow?.singleWindowWidth(base: constrainedWidth, available: rect.width)
-                ?? min(constrainedWidth, rect.width)
-            if targetWidth < rect.width {
-                let xOffset = (rect.width - targetWidth) / 2
-                layoutRect = Rect(topLeftX: rect.topLeftX + xOffset, topLeftY: rect.topLeftY, width: targetWidth, height: rect.height)
-            }
-        }
-        if adaptiveLayoutEnabled {
-            layoutRect = adaptiveMouseAnchoredWorkspaceRect(
-                workspace: self,
-                centered: layoutRect,
-                available: rect,
-            )
-        }
-        let region = LayoutRegion.workspace(layoutRect)
-        let context = LayoutContext(workspace: self, adaptiveLayoutEnabled: adaptiveLayoutEnabled)
+        let context = WorkspaceSizing(self)
+        let (bounds, widthAdjustment) = context.workspaceFrame()
+        let region = LayoutRegion.workspace(bounds)
         var plan = TilingPlan(region: region, widthAdjustment: widthAdjustment)
         rootTilingContainer.planLayout(in: region, context: context, plan: &plan)
         return plan
     }
 }
 
-@MainActor
-private func shouldApplyAspectRatio(to root: TilingContainer) -> Bool {
-    if root.hasSingleLeafWindowRecursive { return true }
-    let accordion: TilingContainer
-    if root.layout == .accordion {
-        accordion = root
-    } else if root.children.count == 1,
-              let child = root.children.first as? TilingContainer,
-              child.layout == .accordion
-    {
-        accordion = child
-    } else {
-        return false
-    }
-    return accordion.children.allSatisfy { $0 is Window }
-        && config.applyAspectToAccordion.matches(accordion.orientation)
-}
-
 /// Model inputs are captured and consumed on the main actor in one synchronous pass.
 /// The recursive walk neither touches Accessibility nor installs temporary tile weights.
-@MainActor
-private struct LayoutContext {
-    let workspace: Workspace
-    let resolvedGaps: ResolvedGaps
-    let adaptiveLayoutEnabled: Bool
-
-    init(workspace: Workspace, adaptiveLayoutEnabled: Bool) {
-        self.workspace = workspace
-        resolvedGaps = ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo)
-        self.adaptiveLayoutEnabled = adaptiveLayoutEnabled
-    }
-}
-
 struct TilingPlan {
     let region: LayoutRegion
     let widthAdjustment: AdaptiveWidthAdjustment?
@@ -130,10 +41,10 @@ struct PlannedTile {
 
 extension TilingContainer {
     @MainActor
-    fileprivate func planLayout(in region: LayoutRegion, context: LayoutContext, plan: inout TilingPlan) {
+    fileprivate func planLayout(in region: LayoutRegion, context: WorkspaceSizing, plan: inout TilingPlan) {
         // No space is reserved for a pending window. Its detection callback can still move it.
         let adaptive = context.adaptiveLayoutEnabled
-        let children = adaptive ? adaptiveParticipatingChildren(self) : tiledParticipatingChildren(self)
+        let children = tiledParticipatingChildren(self)
         let cache = AdaptiveLayoutProportionCache(
             orientation: orientation,
             layout: layout,
@@ -187,38 +98,22 @@ extension TilingContainer {
     private func tileAllocation(
         children: [TreeNode],
         cache: AdaptiveLayoutProportionCache,
-        context: LayoutContext,
+        context: WorkspaceSizing,
     ) -> ([CGFloat], CGFloat) {
         let dimension = cache.dimension
         let configuredGap = context.resolvedGaps.inner.get(orientation).toDouble()
         var gap = orientation == .h
-            ? adaptiveEffectiveHorizontalGap(configuredGap: configuredGap, width: dimension, childCount: children.count)
+            ? effectiveHorizontalGap(configuredGap: configuredGap, width: dimension, childCount: children.count)
             : configuredGap
-        var weights = projectedWeights(children: children, dimension: dimension)
-        let previous = adaptiveLayoutProportionCache
-        if cache.adaptiveLayoutEnabled || previous?.adaptiveLayoutEnabled == true {
-            let resized = previous?.orientation == cache.orientation && previous?.layout == cache.layout &&
-                previous?.participatingChildren == cache.participatingChildren && previous?.dimension != dimension
-            weights = adaptiveTileWeights(weights, dimension: dimension, gap: gap, sameChildrenResized: resized)
-        }
-
+        var weights = context.projectedSplit(
+            projectedWeights(children: children, dimension: dimension),
+            gap: gap,
+            previous: adaptiveLayoutProportionCache,
+            next: cache,
+        )
         switch orientation {
             case .h:
-                let floor = context.adaptiveLayoutEnabled
-                    ? adaptiveMinimumWindowPhysicalWidth(
-                        availableWidth: context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps.width,
-                        config: config.adaptiveLayout,
-                    ) : 1
-                let minimums = children.count > 1 ? children.map {
-                    adaptiveMinimumPhysicalWidth($0, minimumWindowWidth: floor, horizontalGap: gap)
-                } : []
-                weights = horizontalTileWeights(
-                    desired: weights,
-                    minimums: minimums,
-                    width: dimension,
-                    gap: gap,
-                    adaptive: context.adaptiveLayoutEnabled,
-                )
+                weights = context.columnWidths(children, desired: weights, width: dimension, gap: gap)
             case .v:
                 let allocation = verticalAllocationPlan(
                     children: children,
@@ -239,7 +134,7 @@ extension TilingContainer {
     }
 
     @MainActor
-    private func accordionRegions(children: [TreeNode], recent: TreeNode?, region: LayoutRegion, context: LayoutContext) -> [LayoutRegion] {
+    private func accordionRegions(children: [TreeNode], recent: TreeNode?, region: LayoutRegion, context: WorkspaceSizing) -> [LayoutRegion] {
         let index = children.firstIndex { $0 === recent } ?? 0
         return children.indices.map { i in
             let (leading, trailing) = orientation == .h
