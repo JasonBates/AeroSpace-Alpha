@@ -7,6 +7,9 @@ open class Window: TreeNode, Hashable {
     let windowId: OpaqueWindowId
     let app: any AbstractApp
     var lastFloatingSize: CGSize?
+    // Retain the last normal frame while the window is parked or temporarily in Focus Mode.
+    var savedFloatingFrame: SavedFloatingFrame?
+    var needsFloatingFrameRestore = false
     /// The window is already bound to the tree, but its `on-window-detected` callbacks haven't
     /// run yet. Until they have, its place in the tree isn't settled: a callback may still move it
     /// to another workspace, or make it floating. Laying it out in the meantime applies geometry
@@ -41,6 +44,8 @@ open class Window: TreeNode, Hashable {
     var nativeGeometryGeneration = 0
     func invalidateNativeWindowGeometry() {
         nativeGeometryGeneration += 1
+        savedFloatingFrame = nil
+        needsFloatingFrameRestore = false
         lastAppliedLayoutPhysicalRect = nil
         observedMinimumSize = ObservedMinimumSize()
     }

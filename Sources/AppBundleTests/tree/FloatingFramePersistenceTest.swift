@@ -122,4 +122,60 @@ final class FloatingFramePersistenceTest: XCTestCase {
         let frame = try await tile.getAxRect(.nonCancellable)
         XCTAssertNotEqual(frame, original)
     }
+
+    func testHiddenFrameWaitsForRevealAndSurvivesAnotherSave() async throws {
+        let saved = try await saveFloatingWindow()
+        let work = desktop()
+        let panel = TestWindow.new(id: 2, parent: work.rootTilingContainer, rect: recentered)
+        panel.nativeWindowIdForTest = 42
+        try await applyPersistedLayout(saved, to: [panel])
+        panel.isHiddenInCornerForTest = true
+        panel.setAxFrame(Point(x: -1, y: 1439), nil)
+        let writes = panel.setAxFrameCallCountForTest
+        try await work.layoutWorkspace()
+        XCTAssertEqual(panel.setAxFrameCallCountForTest, writes)
+        XCTAssertEqual(capturePersistedLayout(), saved)
+        panel.isHiddenInCornerForTest = false
+        try await work.layoutWorkspace()
+        let frame = try await panel.getAxRect(.nonCancellable)
+        XCTAssertEqual(frame, original)
+        panel.setAxFrame(recentered.topLeftCorner, recentered.size)
+        try await work.layoutWorkspace()
+        let moved = try await panel.getAxRect(.nonCancellable)
+        XCTAssertEqual(moved, recentered)
+    }
+
+    func testOlderLayoutWithoutFrameLeavesLiveGeometryAlone() async throws {
+        let work = desktop()
+        let panel = TestWindow.new(id: 1, parent: work.floatingWindowsContainer, rect: original)
+        panel.nativeWindowIdForTest = 42
+        let data = try JSONEncoder().encode(capturePersistedLayout())
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("floatingFrame"))
+        let saved = try JSONDecoder().decode(PersistedLayout.self, from: data)
+        let restarted = desktop()
+        let found = TestWindow.new(id: 2, parent: restarted.rootTilingContainer, rect: recentered)
+        found.nativeWindowIdForTest = 42
+        try await applyPersistedLayout(saved, to: [found])
+        try await restarted.layoutWorkspace()
+        XCTAssertTrue(found.isFloating)
+        XCTAssertEqual(found.setAxFrameCallCountForTest, 0)
+    }
+
+    func testFocusModeAndNativeReplacementDoNotLeakTemporaryFrames() async throws {
+        let work = desktop()
+        let panel = TestWindow.new(id: 1, parent: work.floatingWindowsContainer, rect: original)
+        panel.nativeWindowIdForTest = 42
+        XCTAssertTrue(panel.focusWindow())
+        try await work.layoutWorkspace()
+        let saved = capturePersistedLayout()
+        let started = await FocusMode.shared.start(window: panel, workspace: work, stayOnMonitor: true)
+        defer { FocusMode.shared.stop() }
+        XCTAssertTrue(started)
+        try await work.layoutWorkspace()
+        XCTAssertEqual(capturePersistedLayout(), saved)
+        panel.invalidateNativeWindowGeometry()
+        panel.nativeWindowIdForTest = 43
+        XCTAssertNil(panel.savedFloatingFrame)
+        XCTAssertFalse(panel.needsFloatingFrameRestore)
+    }
 }

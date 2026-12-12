@@ -82,11 +82,13 @@ struct PersistedWindow: Codable, Equatable {
     var weight: Double
     /// A delta from the configured width, independent of the tile weight. Absent in older version 1 files.
     var singleWindowWidthAdjustment: Double?
+    var floatingFrame: SavedFloatingFrame?
 }
 
 struct PersistedParkedWindow: Codable, Equatable {
     var id: PersistedWindowIdentity
     var wasFloating: Bool
+    var floatingFrame: SavedFloatingFrame?
     var singleWindowWidthAdjustment: Double?
 }
 
@@ -141,6 +143,7 @@ extension PersistedWorkspace {
                 PersistedParkedWindow(
                     id: $0,
                     wasFloating: window.layoutReason == .macos(prevParentKind: .floatingWindowsContainer),
+                    floatingFrame: window.savedFloatingFrame,
                     singleWindowWidthAdjustment: window.persistedWidthAdjustment,
                 )
             }
@@ -178,6 +181,7 @@ extension PersistedWindow {
         self.id = id
         weight = frozenWeightOrNil(window) ?? 1
         singleWindowWidthAdjustment = window.persistedWidthAdjustment
+        floatingFrame = window.isFloating ? window.savedFloatingFrame : nil
     }
 }
 
@@ -194,7 +198,7 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
     let placements = pendingPlacements(of: layout)
     for window in windows {
         guard let id = persistedIdentity(of: window), let placement = placements[id] ?? layout.deferred?[id], window.isRestorableNow else { continue }
-        window.singleWindowWidthAdjustment = placement.singleWindowWidthAdjustment
+        window.restoreWindowState(placement)
         present[id] = window
     }
     if present.isEmpty { return [] }
@@ -323,6 +327,7 @@ private struct PendingPlacement: Codable, Equatable {
     let workspace: String
     let isFloating: Bool
     let singleWindowWidthAdjustment: Double
+    let floatingFrame: SavedFloatingFrame?
 }
 
 /// The layout read at startup. nil once it has been applied
@@ -391,12 +396,21 @@ private struct UnresolvedPlacements {
 private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowIdentity: PendingPlacement] {
     var result: [PersistedWindowIdentity: PendingPlacement] = [:]
     for workspace in layout.monitors.flatMap(\.workspaces) {
-        func record(_ id: PersistedWindowIdentity, floating: Bool, adjustment: Double?) {
-            result[id] = PendingPlacement(workspace: workspace.name, isFloating: floating, singleWindowWidthAdjustment: adjustment ?? 0)
+        func record(_ id: PersistedWindowIdentity, floating: Bool, adjustment: Double?, frame: SavedFloatingFrame? = nil) {
+            result[id] = PendingPlacement(
+                workspace: workspace.name,
+                isFloating: floating,
+                singleWindowWidthAdjustment: adjustment ?? 0,
+                floatingFrame: floating ? frame : nil,
+            )
         }
         for window in workspace.root.allWindows { record(window.id, floating: false, adjustment: window.singleWindowWidthAdjustment) }
-        for window in workspace.floating { record(window.id, floating: true, adjustment: window.singleWindowWidthAdjustment) }
-        for window in workspace.parked { record(window.id, floating: window.wasFloating, adjustment: window.singleWindowWidthAdjustment) }
+        for window in workspace.floating {
+            record(window.id, floating: true, adjustment: window.singleWindowWidthAdjustment, frame: window.floatingFrame)
+        }
+        for window in workspace.parked {
+            record(window.id, floating: window.wasFloating, adjustment: window.singleWindowWidthAdjustment, frame: window.floatingFrame)
+        }
     }
     return result
 }
@@ -428,13 +442,19 @@ private func pendingPlacements(of layout: PersistedLayout) -> [PersistedWindowId
         return true
     }
     guard window.parent is TilingContainer || window.parent is FloatingWindowsContainer else { return false }
-    window.singleWindowWidthAdjustment = placement.singleWindowWidthAdjustment
+    window.restoreWindowState(placement)
     try await window.restorePlacement(placement)
     announceDetectedWindow(window)
     return true
 }
 
 extension Window {
+    @MainActor fileprivate func restoreWindowState(_ placement: PendingPlacement) {
+        singleWindowWidthAdjustment = placement.singleWindowWidthAdjustment
+        savedFloatingFrame = placement.isFloating ? placement.floatingFrame : nil
+        needsFloatingFrameRestore = savedFloatingFrame != nil
+    }
+
     @MainActor fileprivate func restorePlacement(_ placement: PendingPlacement) async throws {
         let workspace = Workspace.get(byName: placement.workspace)
         if isParkedNow {

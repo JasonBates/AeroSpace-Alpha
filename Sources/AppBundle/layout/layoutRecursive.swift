@@ -117,9 +117,11 @@ extension TreeNode {
                 let cm = CancellationMode.cancellable
                 let rects = try await windows.mapConcurrentlyOnMain(cm) { window in
                     let generation = window.nativeGeometryGeneration
-                    return (generation, try await window.getAxRect(cm))
+                    let revision = window.frameWriteRevision
+                    return (generation, revision, try await window.getAxRect(cm))
                 }
-                for (window, (generation, windowRect)) in zip(windows, rects) {
+                for (window, (generation, revision, windowRect)) in zip(windows, rects) {
+                    guard window.frameWriteRevision == revision else { continue }
                     guard window.nativeGeometryGeneration == generation, window.parent === container,
                           window.lifeStatus == .alive, !window.isAwaitingOnWindowDetected else { continue }
                     window.lastAppliedLayoutPhysicalRect = nil
@@ -130,6 +132,8 @@ extension TreeNode {
             case .window(let window):
                 if window.isAwaitingOnWindowDetected || window.lifeStatus != .alive { break }
                 if window.windowId != currentlyManipulatedWithMouseWindowId {
+                    window.savedFloatingFrame = nil
+                    window.needsFloatingFrameRestore = false
                     lastAppliedLayoutVirtualRect = virtual
                     if let focusFrame = FocusMode.shared.frame(for: window, in: context.workspace) {
                         // Record the frame actually applied, not the tile rect, so the tiled frame is
@@ -176,11 +180,25 @@ private struct LayoutContext {
 extension Window {
     @MainActor
     fileprivate func layoutFloatingWindow(_ context: LayoutContext, _ windowRect: Rect?) {
+        if isHiddenInCorner { return }
         if let focusFrame = FocusMode.shared.frame(for: self, in: context.workspace) {
             setAxFrame(focusFrame.topLeftCorner, focusFrame.size)
             return
         }
         let workspace = context.workspace
+        // Wait until the workspace is visible. A hidden window's AX frame describes its parking
+        // corner, and a later unhide would overwrite any position restored there.
+        let canRemember = workspace.isVisible && !isFullscreen
+        if canRemember && needsFloatingFrameRestore {
+            needsFloatingFrameRestore = false
+            let bounds = workspace.workspaceMonitorInfo.visibleRect
+            if let frame = savedFloatingFrame?.restored(in: bounds) {
+                lastFloatingSize = frame.size
+                savedFloatingFrame = SavedFloatingFrame(frame, in: bounds)
+                if frame != windowRect { setAxFrame(frame.topLeftCorner, frame.size) }
+                return
+            }
+        }
         let currentMonitor = windowRect?.center.monitorApproximation
         if let currentMonitor, let windowRect, workspace != currentMonitor.visibleWorkspace {
             let windowTopLeftCorner = windowRect.topLeftCorner
@@ -197,6 +215,9 @@ extension Window {
             newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
 
             setAxFrame(Point(x: newX, y: newY), nil)
+        } else if canRemember, let windowRect, windowRect.width > 0, windowRect.height > 0 {
+            // Reuse the normal layout read. No additional Accessibility calls on the save path.
+            savedFloatingFrame = SavedFloatingFrame(windowRect, in: workspace.workspaceMonitorInfo.visibleRect)
         }
         if isFullscreen {
             layoutFullscreen(context)
