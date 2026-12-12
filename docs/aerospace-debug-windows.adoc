@@ -9,7 +9,7 @@ include::util/man-attributes.adoc[]
 == Synopsis
 [verse]
 // tag::synopsis[]
-aerospace debug-windows [-h|--help] [--window-id <window-id>]
+aerospace debug-windows [-h|--help] [--window-id <window-id>|--health]
 
 // end::synopsis[]
 
@@ -22,7 +22,9 @@ aerospace debug-windows [-h|--help] [--window-id <window-id>]
 Use this command output to report bug reports about incorrect windows handling
 (e.g. some windows are floated when they shouldn't).
 
-The intended usage is the following:
+For local refresh counters, use `--health` once.
+
+To record a window debugging session, follow these steps.
 
 . Run the command to start the debug session recording
 . Focus problematic window or make the window appear.
@@ -36,6 +38,15 @@ The only intended use case is to report bugs about incorrect windows handling.
 include::util/conditional-options-header.adoc[]
 
 -h, --help:: Print help
+
+--health::
+Print JSON counts since the server launched. This option does not start or stop recording.
+`completedRefreshes` and `cancelledRefreshes` count full refresh sessions.
+`appRetryRequests`, `windowRetryRequests` and `nativeTabRetryRequests` count requests
+for another pass after incomplete reads, including repeated requests for the same cause.
+`retryBatches` counts nonempty batches when their timer fires. Multiple requests can
+share a timer or resolve before it fires. These counts are not individual timeout counts.
+No app names, window IDs or titles are included.
 
 --window-id <window-id>::
 Print debug information of the specified window right away.

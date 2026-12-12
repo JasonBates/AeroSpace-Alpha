@@ -7,6 +7,8 @@ private let refreshScheduler = RefreshScheduler()
 
 @MainActor
 private var refreshRetry = RefreshRetryState()
+@MainActor var refreshTotals: RefreshRetryState.Totals { refreshRetry.totals }
+
 @MainActor
 private var refreshRetryTimer: Task<(), Never>? = nil
 /// Unit tests don't start retries: one would run a refresh session against the real desktop in a later test

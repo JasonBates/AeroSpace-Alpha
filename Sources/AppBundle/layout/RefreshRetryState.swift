@@ -28,6 +28,18 @@ enum RefreshRetryCause: Hashable {
 ///   or not sessions complete in between. A cause not seen during a complete session is resolved and starts afresh.
 ///   So one stuck window or app backs off without making a new, transient timeout elsewhere wait as long.
 struct RefreshRetryState {
+    /// Process-lifetime totals. Requests can coalesce into one timer or resolve before it fires.
+    /// Keep only aggregate counts, never app or window identifiers.
+    struct Totals: Codable, Equatable {
+        var completedRefreshes = 0
+        var cancelledRefreshes = 0
+        var appRetryRequests = 0
+        var windowRetryRequests = 0
+        var nativeTabRetryRequests = 0
+        var retryBatches = 0
+    }
+
+    private(set) var totals = Totals()
     private var attempts: [RefreshRetryCause: Int] = [:]
     private var awaitingRetry: Set<RefreshRetryCause> = []
     private var seenSinceCompletedSession: Set<RefreshRetryCause> = []
@@ -37,6 +49,11 @@ struct RefreshRetryState {
 
     /// Returns the time to (re)arm the timer for, or nil if the pending retry already comes early enough
     mutating func requested(_ cause: RefreshRetryCause, now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        switch cause {
+            case .app: totals.appRetryRequests += 1
+            case .window: totals.windowRetryRequests += 1
+            case .nativeWindow: totals.nativeTabRetryRequests += 1
+        }
         awaitingRetry.insert(cause)
         seenSinceCompletedSession.insert(cause)
         if isRetryWanted { return nil } // Runs as soon as the current session ends
@@ -51,6 +68,7 @@ struct RefreshRetryState {
         due = nil
         // A normal refresh may have settled every cause while this timer slept.
         guard !awaitingRetry.isEmpty else { return false }
+        totals.retryBatches += 1
         for cause in awaitingRetry { attempts[cause, default: 0] += 1 }
         awaitingRetry = []
         if runningSessions > 0 {
@@ -68,11 +86,14 @@ struct RefreshRetryState {
     mutating func sessionEnded(completed: Bool) -> Bool {
         runningSessions = max(0, runningSessions - 1)
         if completed {
+            totals.completedRefreshes += 1
             attempts = attempts.filter { seenSinceCompletedSession.contains($0.key) }
             // Otherwise the old timer would recreate a resolved cause's backoff.
             awaitingRetry.formIntersection(seenSinceCompletedSession)
             if awaitingRetry.isEmpty { due = nil }
             seenSinceCompletedSession = []
+        } else {
+            totals.cancelledRefreshes += 1
         }
         guard runningSessions == 0, isRetryWanted else { return false }
         isRetryWanted = false

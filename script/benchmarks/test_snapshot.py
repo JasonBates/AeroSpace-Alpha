@@ -1,6 +1,7 @@
 """Run with uv run python -B -m unittest discover -s script/benchmarks -p test_snapshot.py."""
 
 import argparse
+import json
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -28,6 +29,22 @@ class SnapshotTests(unittest.TestCase):
     def test_invalid_sample_count(self):
         with self.assertRaises(argparse.ArgumentTypeError):
             snapshot.positive_int("0")
+
+    def test_health_rejects_legacy_build_before_requesting_counters(self):
+        with patch("snapshot.run", return_value="debug-windows [--window-id]") as query:
+            with self.assertRaisesRegex(SystemExit, "lacks"):
+                snapshot.health_totals()
+            query.assert_called_once_with("aerospace", "debug-windows", "--help")
+
+    def test_health_accepts_only_the_expected_aggregate_counts(self):
+        expected = dict.fromkeys(snapshot.HEALTH_KEYS, 2)
+        with patch("snapshot.run", side_effect=["[--health]", json.dumps(expected)]):
+            self.assertEqual(snapshot.health_totals(), expected)
+        for invalid in ({}, {**expected, "title": "private"}, {**expected, "retryBatches": -1},
+                        {**expected, "retryBatches": True}):
+            with patch("snapshot.run", side_effect=["--health", json.dumps(invalid)]):
+                with self.assertRaisesRegex(SystemExit, "Discarding"):
+                    snapshot.health_totals()
 
     def test_timeout(self):
         with patch("snapshot.subprocess.check_output", side_effect=subprocess.TimeoutExpired("ps", 5)):

@@ -50,4 +50,18 @@ Compare samples on the same machine with similar activity and uptime. A single
 reading cannot establish a memory leak or a speed improvement. The report
 includes counts and build details and omits app names, titles and window IDs.
 
+## Refresh counters in Alpha 1.5
+
+Use `aerospace debug-windows --health` for one local JSON reading, or add
+`--health` to `snapshot.py` to include the totals at the start of a sample.
+The option leaves window recording alone. The sampler checks for support
+before requesting counters. Without the option it also works on older builds.
+
+Compare readings during the same server run. Totals start over when the app
+restarts. Compare cancelled and completed full refreshes, and separate retry
+requests for app lists, windows and native tabs. One stalled app can request
+many retries. A single timer can batch several requests or become unnecessary
+if an ordinary refresh succeeds first. These are aggregate counts, with no
+per-app breakdown or automatic upload.
+
 Run the reporting tests with `uv run python -B -m unittest discover -s script/benchmarks`.

@@ -59,9 +59,27 @@ def window_count():
     return int(run("aerospace", "list-windows", "--all", "--count"))
 
 
-def snapshot(duration, samples):
+HEALTH_KEYS = {
+    "completedRefreshes", "cancelledRefreshes", "appRetryRequests",
+    "windowRetryRequests", "nativeTabRetryRequests", "retryBatches",
+}
+
+
+def health_totals():
+    # Never invoke interactive recording on builds that lack the aggregate-only flag.
+    if "--health" not in run("aerospace", "debug-windows", "--help"):
+        raise SystemExit("This build lacks debug-windows --health. Omit --health or use Alpha 1.5.")
+    value = json.loads(run("aerospace", "debug-windows", "--health"))
+    if (not isinstance(value, dict) or value.keys() != HEALTH_KEYS
+            or any(type(n) is not int or n < 0 for n in value.values())):
+        raise SystemExit("Unexpected health counters. Discarding this sample.")
+    return value
+
+
+def snapshot(duration, samples, health=False):
     pid, build, displays = environment()
     windows = window_count()
+    totals = health_totals() if health else None
     # Measure server CPU before the repeated CLI calls can affect the sample.
     start_cpu = seconds(run("ps", "-p", pid, "-o", "time="))
     start = time.monotonic()
@@ -84,7 +102,7 @@ def snapshot(duration, samples):
     if environment() != (pid, build, displays):
         raise SystemExit("Server, revision or display count changed. Repeat the sample.")
     version, revision = build
-    return dict(
+    report = dict(
         sampled=dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         version=version, revision=revision[:8],
         macos=run("sw_vers", "-productVersion"), architecture=platform.machine(),
@@ -98,6 +116,9 @@ def snapshot(duration, samples):
         cli_p95_ms=round(sorted(timings)[math.ceil(samples * 0.95) - 1], 1),
         cli_max_ms=round(max(timings), 1),
     )
+    if totals is not None:
+        report["refresh_totals_at_start"] = totals
+    return report
 
 
 def positive_int(value):
@@ -111,9 +132,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=positive_int, default=10, help="CPU sample duration (default 10)")
     parser.add_argument("--samples", type=positive_int, default=30, help="timed CLI calls (default 30)")
+    parser.add_argument("--health", action="store_true", help="include cumulative server refresh counters")
     args = parser.parse_args()
     try:
-        print(json.dumps(snapshot(args.seconds, args.samples), indent=2))
+        print(json.dumps(snapshot(args.seconds, args.samples, args.health), indent=2))
     except ValueError:
         parser.error("Unexpected process or CLI output. Check your AeroSpace installation.")
 

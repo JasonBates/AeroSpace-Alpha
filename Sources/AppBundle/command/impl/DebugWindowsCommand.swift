@@ -31,6 +31,11 @@ struct DebugWindowsCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
+        if args.health {
+            // Do not toggle recording or read a single window's Accessibility attributes here.
+            return JSONEncoder.aeroSpaceDefault.encodeToString(refreshTotals).map { .succ(io.out($0)) }
+                ?? .fail(io.err("Failed to encode refresh counters"))
+        }
         if let windowId = args.windowId {
             guard let window = Window.get(byId: windowId) else {
                 return .fail(io.err("Can't find window with the specified window-id: \(windowId)"))
