@@ -36,6 +36,13 @@ include::./util/window-id-flag-desc.adoc[]
 --floating-pixels <pixels>::
 If the window is floating, move it in the specified direction by `<pixels>`. +
 If omitted, the window moves by 10% of the monitor width or height, depending on the direction.
++
+With `--boundaries all-monitors-outer-frame`, a floating window can move
+across a shared display edge. When its centre crosses the edge, the window
+joins the visible workspace on the next display and stays floating.
+If macOS pins the title bar to the top of a display, move up again to cross
+to a display above. The default `workspace` boundary keeps the window on its
+current workspace.
 
 --boundaries <boundary>::
 Defines move boundaries. +
