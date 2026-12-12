@@ -37,4 +37,13 @@ struct FullscreenCommand: Command {
     }
 }
 
+extension Workspace {
+    /// Capture the covering tile before binding changes the most recent window.
+    /// A floating arrival does not change the tiling tree's focus on its own.
+    @MainActor func revealTilesForWindowArrival() {
+        guard isVisible else { return }
+        rootTilingContainer.mostRecentNonEmptyWindowRecursive?.isFullscreen = false
+    }
+}
+
 let noWindowIsFocused = "No window is focused"

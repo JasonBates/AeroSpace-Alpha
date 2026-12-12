@@ -30,6 +30,21 @@ final class FloatingMoveLifecycleTest: XCTestCase {
         XCTAssertEqual(window.setAxFrameCallCountForTest, 1)
     }
 
+    func testFloatingDragRevealsDestinationOnlyForAConfirmedCrossing() async throws {
+        let (left, right) = twoWorkspaces()
+        let resident = TestWindow.new(id: 1, parent: right.rootTilingContainer)
+        let panel = TestWindow.new(id: 2, parent: left.floatingWindowsContainer, rect: rightFrame)
+        resident.isFullscreen = true
+        panel.onGetAxRect = { MouseDragTarget.beginGesture() }
+        try await panel.bindFloatingWindowToMonitorUnderCenter()
+        XCTAssertTrue(resident.isFullscreen)
+        XCTAssertTrue(panel.nodeWorkspace === left)
+        panel.onGetAxRect = nil
+        try await panel.bindFloatingWindowToMonitorUnderCenter()
+        XCTAssertTrue(panel.nodeWorkspace === right)
+        XCTAssertFalse(resident.isFullscreen)
+    }
+
     func testCenterFromPreviousGestureCannotRebindFloatingWindow() async throws {
         let (left, _) = twoWorkspaces()
         let window = TestWindow.new(id: 1, parent: left.floatingWindowsContainer, rect: rightFrame)

@@ -23,6 +23,10 @@ aerospace move [-h|--help] [--window-id <window-id>] [--boundaries <boundary>]
 // tag::body[]
 Move the focused window in the given direction. See the "Examples" section for more details.
 
+Moving a fullscreen tile left or right exits AeroSpace fullscreen and applies the normal move.
+Use `--fail-if-fullscreen` to reject the command and leave fullscreen unchanged.
+Moving a window onto another monitor reveals the destination's fullscreen tile.
+
 Deprecated name: `move-through`
 
 // =========================================================== Options

@@ -6,7 +6,6 @@ struct MoveCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = true
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
-        let direction = args.direction.val
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
         guard let currentWindow = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
@@ -18,6 +17,18 @@ struct MoveCommand: Command {
         ) {
             return .fail
         }
+        let result = await move(currentWindow, in: target.workspace, io)
+        // Reveal the normal layout in the same pass as the horizontal move.
+        // A rejected command must leave fullscreen intact.
+        if result == .succ && args.direction.val.orientation == .h {
+            currentWindow.isFullscreen = false
+        }
+        return result
+    }
+
+    @MainActor
+    private func move(_ currentWindow: Window, in workspace: Workspace, _ io: CmdIo) async -> BinaryExitCode {
+        let direction = args.direction.val
         switch currentWindow.windowParentCases {
             case nil: return .fail
             case .tilingContainer(let parent):
@@ -37,7 +48,7 @@ struct MoveCommand: Command {
                     return moveOut(tilingWindow: currentWindow, direction: direction, io, args)
                 }
             case .floatingWindowsContainer:
-                return await moveFloating(currentWindow, target.workspace, io)
+                return await moveFloating(currentWindow, workspace, io)
             case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer:
                 return .fail(io.err(moveOutMacosUnconventionalWindow))
             case .macosPopupWindowsContainer:

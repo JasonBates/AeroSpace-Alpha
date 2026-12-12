@@ -23,6 +23,10 @@ aerospace fullscreen [-h|--help] off [--window-id <window-id>] [--fail-if-noop]
 
 Switching to a different tiling window within the same workspace while the current focused window is in fullscreen mode results in the fullscreen window exiting fullscreen mode.
 
+Moving a fullscreen tile left or right exits AeroSpace fullscreen in the same command.
+A window arriving from another workspace also reveals the destination's tiles, even if the incoming window floats.
+These rules do not change macOS native fullscreen.
+
 // =========================================================== Options
 include::./util/conditional-options-header.adoc[]
 
