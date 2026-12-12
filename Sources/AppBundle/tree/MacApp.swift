@@ -539,7 +539,7 @@ final class MacApp: AbstractApp {
         ) { [windowIdMapping] background, frontmost in
             // A known destination is an independent managed window (Cmd-W can focus one on
             // another workspace). Neither defer it nor merge it into the source.
-            guard nativeTabFingerprintsMatch(snapshot.2[background], snapshot.2[frontmost]) else { return false }
+            guard !locked, nativeTabFingerprintsMatch(snapshot.2[background], snapshot.2[frontmost]) else { return false }
             let source = windowIdMapping.backward[background].flatMap { MacWindow.allWindowsMap[$0] }
             let destination = windowIdMapping.backward[frontmost].flatMap { MacWindow.allWindowsMap[$0] }
             return canRemapNativeTabWindow(source: source, destination: destination)
@@ -611,10 +611,7 @@ final class MacApp: AbstractApp {
                 window.garbageCollect(skipClosedWindowsCache: false)
             }
         }
-        let focus = globalFocus
-        if let focused = focus.windowOrNil, focused.lifeStatus != .alive {
-            _ = setFocus(to: focus.workspace.toLiveFocus())
-        }
+        result.reconcileFocus(for: self)
     }
 
     private func destroy() async {
