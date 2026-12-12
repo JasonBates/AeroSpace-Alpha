@@ -1,7 +1,5 @@
-import AppKit
 import Common
-
-private let adaptiveGeometryEpsilon: CGFloat = 0.000_001
+import Foundation
 
 struct AdaptiveTopologyItem {
     let node: ObjectIdentifier
@@ -42,17 +40,10 @@ struct AdaptiveHorizontalResizeResult {
 }
 
 @MainActor
-func adaptiveParticipatingChildren(_ container: TilingContainer) -> [TreeNode] {
-    container.children.filter {
-        ($0 as? Window)?.isAwaitingOnWindowDetected != true && $0.tilingFootprint != nil
-    }
-}
-
-@MainActor
 func adaptiveTopologySignature(_ root: TilingContainer) -> [AdaptiveTopologyItem] {
     var result: [AdaptiveTopologyItem] = []
     func visit(_ container: TilingContainer) {
-        let children = adaptiveParticipatingChildren(container)
+        let children = tiledParticipatingChildren(container)
         result.append(AdaptiveTopologyItem(
             node: ObjectIdentifier(container),
             orientation: container.orientation == .h ? 0 : 1,
@@ -74,14 +65,14 @@ func adaptiveWeightSnapshot(_ root: TilingContainer) -> [AdaptiveWeightSnapshot]
     var result: [AdaptiveWeightSnapshot] = []
     func visit(_ container: TilingContainer) {
         if container.layout == .tiles, container.orientation == .h {
-            for child in adaptiveParticipatingChildren(container) {
+            for child in tiledParticipatingChildren(container) {
                 result.append(AdaptiveWeightSnapshot(
                     node: child,
                     weight: child.getWeight(.h),
                 ))
             }
         }
-        for child in adaptiveParticipatingChildren(container) {
+        for child in tiledParticipatingChildren(container) {
             if let child = child as? TilingContainer {
                 visit(child)
             }
@@ -112,64 +103,12 @@ private func adaptiveContainerProportionsAreInitialized(
 }
 
 @MainActor
-func adaptiveEffectiveHorizontalGap(configuredGap: CGFloat, width: CGFloat, childCount: Int) -> CGFloat {
-    guard configuredGap > 0, childCount > 1 else { return configuredGap }
-    let maximumGap = max(0, (width - CGFloat(childCount)) / CGFloat(childCount - 1))
-    return min(configuredGap, maximumGap)
-}
-
-@MainActor
-private func adaptiveAccordionHorizontalPadding(
-    _ container: TilingContainer,
-    children: [TreeNode],
-    index: Int,
-) -> (left: CGFloat, right: CGFloat) {
-    guard container.orientation == .h else { return (0, 0) }
-    let padding = CGFloat(config.accordionPadding)
-    let mruIndex = children.firstIndex { $0 === container.mostRecentChild } ?? 0
-    return accordionPadding(index: index, count: children.count, recent: mruIndex, padding: padding)
-}
-
-@MainActor
 func adaptiveMinimumWindowPhysicalWidth(availableWidth: CGFloat, config: AdaptiveLayoutConfig) -> CGFloat {
     let normalOneColumnWidth = availableWidth * CGFloat(config.oneColumnWidthPercent) / 100
     return max(
         1,
         normalOneColumnWidth * CGFloat(config.minimumWindowWidthPercent) / 100,
     )
-}
-
-@MainActor
-func adaptiveMinimumPhysicalWidth(
-    _ node: TreeNode,
-    minimumWindowWidth: CGFloat,
-    horizontalGap: CGFloat,
-) -> CGFloat {
-    if let window = node as? Window { return window.tiledMinimumWidth(floor: minimumWindowWidth) }
-    guard let container = node as? TilingContainer else { return minimumWindowWidth }
-    let children = adaptiveParticipatingChildren(container)
-    guard !children.isEmpty else { return 1 }
-    let childMinimums = children.map {
-        adaptiveMinimumPhysicalWidth(
-            $0,
-            minimumWindowWidth: minimumWindowWidth,
-            horizontalGap: horizontalGap,
-        )
-    }
-    switch container.layout {
-        case .tiles where container.orientation == .h:
-            return max(
-                1,
-                childMinimums.reduce(0, +) + horizontalGap * CGFloat(children.count - 1),
-            )
-        case .tiles:
-            return childMinimums.max() ?? 1
-        case .accordion:
-            return children.indices.lazy.map { index in
-                let padding = adaptiveAccordionHorizontalPadding(container, children: children, index: index)
-                return childMinimums[index] + padding.left + padding.right
-            }.max() ?? 1
-    }
 }
 
 @MainActor
@@ -183,7 +122,7 @@ private func adaptiveRequiredPhysicalWidth(
 ) -> CGFloat {
     if let window = node as? Window { return window.tiledMinimumWidth(floor: minimumWindowWidth) }
     guard let container = node as? TilingContainer else { return minimumWindowWidth }
-    let children = adaptiveParticipatingChildren(container)
+    let children = tiledParticipatingChildren(container)
     guard !children.isEmpty else { return 1 }
 
     if container === overrideContainer,
@@ -196,7 +135,7 @@ private func adaptiveRequiredPhysicalWidth(
             let (index, child) = pair
             let childWidth = child === overrideNode
                 ? overridePhysicalWidth
-                : adaptiveMinimumPhysicalWidth(
+                : minimumTiledPhysicalWidth(
                     child,
                     minimumWindowWidth: minimumWindowWidth,
                     horizontalGap: horizontalGap,
@@ -232,7 +171,7 @@ private func adaptiveRequiredPhysicalWidth(
             return children.indices.lazy.map { index in
                 let share = weights[index] / totalWeight
                 let rawMinimum = max(
-                    adaptiveGeometryEpsilon,
+                    horizontalGeometryEpsilon,
                     requirements[index] + tileInset(
                         index: index,
                         count: children.count,
@@ -245,7 +184,7 @@ private func adaptiveRequiredPhysicalWidth(
             return requirements.max() ?? 1
         case .accordion:
             return children.indices.lazy.map { index in
-                let padding = adaptiveAccordionHorizontalPadding(container, children: children, index: index)
+                let padding = accordionHorizontalPadding(container, children: children, index: index)
                 return requirements[index] + padding.left + padding.right
             }.max() ?? 1
     }
@@ -254,7 +193,7 @@ private func adaptiveRequiredPhysicalWidth(
 @MainActor
 func adaptiveProportionsAreInitialized(_ root: TilingContainer) -> Bool {
     func visit(_ container: TilingContainer) -> Bool {
-        let children = adaptiveParticipatingChildren(container)
+        let children = tiledParticipatingChildren(container)
         guard adaptiveContainerProportionsAreInitialized(container, children: children) else { return false }
         return children.allSatisfy { child in
             guard let child = child as? TilingContainer else { return true }
@@ -285,48 +224,17 @@ func adaptiveExpandedWorkspaceWidth(
     return max(normalWidth, min(availableWidth, required))
 }
 
-private func adaptiveLowerBoundedAllocation(
-    desired: [CGFloat],
-    minimums: [CGFloat],
-    total: CGFloat,
-) -> [CGFloat] {
-    guard !desired.isEmpty else { return [] }
-    var result = Array(repeating: CGFloat(0), count: desired.count)
-    var active = Array(desired.indices)
-    var remaining = total
-    while !active.isEmpty {
-        let desiredTotal = active.reduce(CGFloat(0)) { result, index in
-            result + max(adaptiveGeometryEpsilon, desired[index])
-        }
-        let belowMinimum = active.filter { index in
-            remaining * max(adaptiveGeometryEpsilon, desired[index]) / desiredTotal < minimums[index]
-        }
-        if belowMinimum.isEmpty {
-            for index in active {
-                result[index] = remaining * max(adaptiveGeometryEpsilon, desired[index]) / desiredTotal
-            }
-            break
-        }
-        for index in belowMinimum {
-            result[index] = minimums[index]
-            remaining -= minimums[index]
-        }
-        active.removeAll { belowMinimum.contains($0) }
-    }
-    return result
-}
-
-private func adaptiveRawAllocation(
+func adaptiveRawAllocation(
     desiredRawWidths: [CGFloat],
     minimumPhysicalWidths: [CGFloat],
     gapInsets: [CGFloat],
     total: CGFloat,
 ) -> [CGFloat] {
     let minimumRawWidths = zip(minimumPhysicalWidths, gapInsets).map {
-        max(adaptiveGeometryEpsilon, $0 + $1)
+        max(horizontalGeometryEpsilon, $0 + $1)
     }
     if minimumRawWidths.reduce(0, +) <= total {
-        return adaptiveLowerBoundedAllocation(
+        return lowerBoundedHorizontalAllocation(
             desired: desiredRawWidths,
             minimums: minimumRawWidths,
             total: total,
@@ -339,41 +247,8 @@ private func adaptiveRawAllocation(
         let content = minimumContentTotal > 0
             ? contentAvailable * minimumPhysicalWidths[index] / minimumContentTotal
             : contentAvailable / CGFloat(minimumPhysicalWidths.count)
-        return max(adaptiveGeometryEpsilon, gapInsets[index] + content)
+        return max(horizontalGeometryEpsilon, gapInsets[index] + content)
     }
-}
-
-/// The caller takes one snapshot of the children's recursive minima. Both allocation
-/// strategies operate on those values without writing projected weights back into the tree.
-func horizontalTileWeights(
-    desired: [CGFloat],
-    minimums: [CGFloat],
-    width: CGFloat,
-    gap: CGFloat,
-    adaptive: Bool,
-) -> [CGFloat] {
-    guard desired.count > 1 else { return desired }
-    let insets = desired.indices.map { tileInset(index: $0, count: desired.count, gap: gap) }
-    if adaptive {
-        return adaptiveRawAllocation(
-            desiredRawWidths: desired,
-            minimumPhysicalWidths: minimums,
-            gapInsets: insets,
-            total: width,
-        )
-    }
-
-    // Non-adaptive layouts respect learned floors only while they fit. A much smaller
-    // display can collapse a tile, so scale the previous split in that case.
-    let minimumRaw = zip(minimums, insets).map(+)
-    let delta = (width - desired.reduce(0, +)) / CGFloat(desired.count)
-    let projected = desired.map { $0 + delta }
-    let tileFloor = min(1, width / CGFloat(desired.count))
-    let geometricMinimums = insets.map { $0 + tileFloor }
-    let floors = minimumRaw.reduce(0, +) <= width ? minimumRaw : geometricMinimums
-    guard zip(projected, floors).contains(where: { $0 < $1 - adaptiveGeometryEpsilon }) else { return desired }
-    let wouldCollapse = zip(projected, geometricMinimums).contains { $0 < $1 - adaptiveGeometryEpsilon }
-    return adaptiveLowerBoundedAllocation(desired: wouldCollapse ? desired : projected, minimums: floors, total: width)
 }
 
 @MainActor
@@ -382,14 +257,14 @@ func adaptiveCurrentPhysicalWidth(
     in parent: TilingContainer,
     workspace: Workspace,
 ) -> CGFloat? {
-    let children = adaptiveParticipatingChildren(parent)
+    let children = tiledParticipatingChildren(parent)
     guard let index = children.firstIndex(where: { $0 === node }) else { return nil }
     if children.count != parent.children.count {
         return node.lastAppliedLayoutPhysicalRect?.width
     }
     let intendedParentWidth = children.sumOfDouble { $0.getWeight(.h) }
     let configuredGap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo).inner.horizontal)
-    let gap = adaptiveEffectiveHorizontalGap(
+    let gap = effectiveHorizontalGap(
         configuredGap: configuredGap,
         width: intendedParentWidth,
         childCount: children.count,
@@ -405,17 +280,17 @@ private func adaptivePredictedPhysicalWidth(
     horizontalGap: CGFloat,
 ) -> CGFloat? {
     if target === container { return width }
-    let children = adaptiveParticipatingChildren(container)
+    let children = tiledParticipatingChildren(container)
     let weights = children.map {
         container.layout == .tiles && container.orientation == .h ? $0.getWeight(.h) : 1
     }
     let totalWeight = weights.reduce(0, +)
     for index in children.indices {
         guard let child = children[index] as? TilingContainer else { continue }
-        let accordionPadding = adaptiveAccordionHorizontalPadding(container, children: children, index: index)
+        let accordionPadding = accordionHorizontalPadding(container, children: children, index: index)
         let childWidth: CGFloat = switch container.layout {
             case .tiles where container.orientation == .h:
-                width * weights[index] / max(totalWeight, adaptiveGeometryEpsilon) - tileInset(
+                width * weights[index] / max(totalWeight, horizontalGeometryEpsilon) - tileInset(
                     index: index,
                     count: children.count,
                     gap: horizontalGap,
@@ -451,8 +326,8 @@ private func adaptiveEqualRedistribution(
 
     var result = current
     var remainingReduction = -delta
-    var active = result.indices.filter { result[$0] > minimums[$0] + adaptiveGeometryEpsilon }
-    while remainingReduction > adaptiveGeometryEpsilon, !active.isEmpty {
+    var active = result.indices.filter { result[$0] > minimums[$0] + horizontalGeometryEpsilon }
+    while remainingReduction > horizontalGeometryEpsilon, !active.isEmpty {
         let equalReduction = remainingReduction / CGFloat(active.count)
         var applied: CGFloat = 0
         for index in active {
@@ -461,8 +336,8 @@ private func adaptiveEqualRedistribution(
             applied += reduction
         }
         remainingReduction -= applied
-        active.removeAll { result[$0] <= minimums[$0] + adaptiveGeometryEpsilon }
-        if applied <= adaptiveGeometryEpsilon { break }
+        active.removeAll { result[$0] <= minimums[$0] + horizontalGeometryEpsilon }
+        if applied <= horizontalGeometryEpsilon { break }
     }
     return result
 }
@@ -479,7 +354,7 @@ func resizeAdaptiveHorizontally(
 ) -> AdaptiveHorizontalResizeResult? {
     guard parent.layout == .tiles, parent.orientation == .h else { return nil }
     guard adaptiveProportionsAreInitialized(workspace.rootTilingContainer) else { return nil }
-    let children = adaptiveParticipatingChildren(parent)
+    let children = tiledParticipatingChildren(parent)
     guard children.count > 1,
           let targetIndex = children.firstIndex(where: { $0 === node })
     else { return nil }
@@ -494,7 +369,7 @@ func resizeAdaptiveHorizontally(
         availableWidth: available.width,
         config: config.adaptiveLayout,
     )
-    let targetMinimum = adaptiveMinimumPhysicalWidth(
+    let targetMinimum = minimumTiledPhysicalWidth(
         node,
         minimumWindowWidth: minimumWindowWidth,
         horizontalGap: configuredGap,
@@ -529,7 +404,7 @@ func resizeAdaptiveHorizontally(
         width: workspaceLimit,
         horizontalGap: configuredGap,
     ) {
-        let maximumLocalGap = adaptiveEffectiveHorizontalGap(
+        let maximumLocalGap = effectiveHorizontalGap(
             configuredGap: configuredGap,
             width: maximumParentWidth,
             childCount: children.count,
@@ -540,7 +415,7 @@ func resizeAdaptiveHorizontally(
         let siblingMinimumRawTotal = children.indices
             .filter { $0 != targetIndex }
             .reduce(CGFloat(0)) { result, index in
-                result + adaptiveMinimumPhysicalWidth(
+                result + minimumTiledPhysicalWidth(
                     children[index],
                     minimumWindowWidth: minimumWindowWidth,
                     horizontalGap: configuredGap,
@@ -569,7 +444,7 @@ func resizeAdaptiveHorizontally(
         ), parentWidth > 0, parentWidth.isFinite
         else { return nil }
 
-        let localGap = adaptiveEffectiveHorizontalGap(
+        let localGap = effectiveHorizontalGap(
             configuredGap: configuredGap,
             width: parentWidth,
             childCount: children.count,
@@ -578,14 +453,14 @@ func resizeAdaptiveHorizontally(
             tileInset(index: $0, count: children.count, gap: localGap)
         }
         let minimums = children.map {
-            adaptiveMinimumPhysicalWidth(
+            minimumTiledPhysicalWidth(
                 $0,
                 minimumWindowWidth: minimumWindowWidth,
                 horizontalGap: configuredGap,
             )
         }
         let minimumRawWeights = children.indices.map {
-            max(adaptiveGeometryEpsilon, minimums[$0] + insets[$0])
+            max(horizontalGeometryEpsilon, minimums[$0] + insets[$0])
         }
         let targetRawWidth = candidate + insets[targetIndex]
         let siblingIndices = children.indices.filter { $0 != targetIndex }
@@ -650,7 +525,7 @@ func resizeAdaptiveHorizontally(
         let requestedOrigin = anchor.fixedTargetEdge - relativeEdge
         let constrainedOrigin = requestedOrigin.coerce(in: minimumOrigin ... maximumOrigin)
         let adjustment = anchor.fixedTargetEdge - constrainedOrigin - relativeEdge
-        guard abs(adjustment) > adaptiveGeometryEpsilon else { return .feasible(plan.rawWeights) }
+        guard abs(adjustment) > horizontalGeometryEpsilon else { return .feasible(plan.rawWeights) }
 
         let before = Array(children.indices.prefix(upTo: targetIndex))
         let after = Array(children.indices.suffix(from: targetIndex + 1))
@@ -666,7 +541,7 @@ func resizeAdaptiveHorizontally(
             partial + max(0, result[index] - plan.minimumRawWeights[index])
         }
         let applied = min(amount, shrinkCapacity)
-        guard applied > adaptiveGeometryEpsilon else { return .infeasible(shortfall: amount) }
+        guard applied > horizontalGeometryEpsilon else { return .infeasible(shortfall: amount) }
 
         let shrunken = adaptiveEqualRedistribution(
             current: shrinking.map { result[$0] },
@@ -685,7 +560,7 @@ func resizeAdaptiveHorizontally(
             result[index] = weight
         }
         let shortfall = amount - applied
-        return shortfall <= adaptiveGeometryEpsilon
+        return shortfall <= horizontalGeometryEpsilon
             ? .feasible(result)
             : .infeasible(shortfall: shortfall)
     }
@@ -712,7 +587,7 @@ func resizeAdaptiveHorizontally(
                 let nextTargetWidth = max(targetMinimum, targetWidth > anchor.baselineTargetWidth
                     ? max(anchor.baselineTargetWidth, targetWidth - shortfall)
                     : min(anchor.baselineTargetWidth, targetWidth + shortfall))
-                guard abs(nextTargetWidth - targetWidth) > adaptiveGeometryEpsilon else { return nil }
+                guard abs(nextTargetWidth - targetWidth) > horizontalGeometryEpsilon else { return nil }
                 targetWidth = nextTargetWidth
                 continue
         }
@@ -723,62 +598,6 @@ func resizeAdaptiveHorizontally(
     return AdaptiveHorizontalResizeResult(
         acceptedPhysicalWidth: max(1, finalPlan.rawWeights[targetIndex] - finalPlan.targetGapInset),
     )
-}
-
-/// `resize --independent`: changes the width of `node` and lets the whole layout grow or shrink by
-/// the same amount, so the siblings keep their widths. The layout stays centred, and keeps its new
-/// width until the number of columns changes or `balance-sizes` runs.
-///
-/// Returns nil when the siblings can't be left alone: the layout already reaches both edges of the
-/// monitor, or `parent` isn't the root container (a nested row shares its width with the other rows).
-/// The caller then resizes the usual way.
-@MainActor
-@discardableResult
-func resizeAdaptiveHorizontallyIndependently(
-    node: TreeNode,
-    parent: TilingContainer,
-    requestedPhysicalWidth: CGFloat,
-    workspace: Workspace,
-) -> AdaptiveHorizontalResizeResult? {
-    guard parent === workspace.rootTilingContainer, parent.layout == .tiles, parent.orientation == .h else { return nil }
-    guard adaptiveProportionsAreInitialized(parent) else { return nil }
-    let children = adaptiveParticipatingChildren(parent)
-    guard children.count > 1,
-          let footprint = parent.tilingFootprint,
-          let currentWidth = adaptiveCurrentPhysicalWidth(of: node, in: parent, workspace: workspace)
-    else { return nil }
-
-    let available = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-    let configuredGap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo).inner.horizontal)
-    let targetMinimum = adaptiveMinimumPhysicalWidth(
-        node,
-        minimumWindowWidth: adaptiveMinimumWindowPhysicalWidth(
-            availableWidth: available.width,
-            config: config.adaptiveLayout,
-        ),
-        horizontalGap: configuredGap,
-    )
-    // The weights are the intended raw widths, so their sum is the layout's width even before the next layout pass
-    let currentWorkspaceWidth = CGFloat(children.sumOfDouble { $0.getWeight(.h) })
-    let requestedDiff = max(targetMinimum, requestedPhysicalWidth) - currentWidth
-    let newWorkspaceWidth = min(available.width, currentWorkspaceWidth + requestedDiff)
-    let diff = newWorkspaceWidth - currentWorkspaceWidth
-    if requestedDiff > 0, diff <= adaptiveGeometryEpsilon { return nil }
-    guard abs(diff) > adaptiveGeometryEpsilon else {
-        return AdaptiveHorizontalResizeResult(acceptedPhysicalWidth: currentWidth)
-    }
-
-    node.setWeight(.h, node.getWeight(.h) + diff)
-    let normalWidth = adaptiveWorkspaceRect(
-        available: available,
-        footprint: footprint,
-        config: config.adaptiveLayout,
-    ).width
-    workspace.adaptiveWidthAdjustment = AdaptiveWidthAdjustment(
-        columns: footprint.columns,
-        delta: newWorkspaceWidth - normalWidth,
-    )
-    return AdaptiveHorizontalResizeResult(acceptedPhysicalWidth: currentWidth + diff)
 }
 
 @MainActor
@@ -794,9 +613,9 @@ func adaptiveRelativeHorizontalRect(
     }
 
     func visit(_ container: TilingContainer, x: CGFloat, width: CGFloat) -> Rect? {
-        let children = adaptiveParticipatingChildren(container)
+        let children = tiledParticipatingChildren(container)
         let horizontalGap = container.layout == .tiles && container.orientation == .h
-            ? adaptiveEffectiveHorizontalGap(
+            ? effectiveHorizontalGap(
                 configuredGap: configuredHorizontalGap,
                 width: width,
                 childCount: children.count,
@@ -816,7 +635,7 @@ func adaptiveRelativeHorizontalRect(
             let childWidth: CGFloat
             switch container.layout {
                 case .tiles where container.orientation == .h:
-                    let rawWidth = width * weights[index] / max(totalWeight, adaptiveGeometryEpsilon)
+                    let rawWidth = width * weights[index] / max(totalWeight, horizontalGeometryEpsilon)
                     childX = rawX + (index == 0 ? 0 : horizontalGap / 2)
                     childWidth = rawWidth - tileInset(
                         index: index,
@@ -828,7 +647,7 @@ func adaptiveRelativeHorizontalRect(
                     childX = x
                     childWidth = width
                 case .accordion:
-                    let padding = adaptiveAccordionHorizontalPadding(container, children: children, index: index)
+                    let padding = accordionHorizontalPadding(container, children: children, index: index)
                     childX = x + padding.left
                     childWidth = width - padding.left - padding.right
             }

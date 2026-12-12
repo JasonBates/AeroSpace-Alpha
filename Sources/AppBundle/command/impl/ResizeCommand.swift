@@ -29,32 +29,12 @@ struct ResizeCommand: Command {
            let workspace = window.nodeWorkspace
         {
             let isInFocusMode = FocusMode.shared.frame(for: window, in: workspace) != nil
-            let isAdaptiveLayoutEnabled = config.adaptiveLayout.enabled.getValue(for: workspace.workspaceMonitorInfo)
-            let isLegacyLoneTilingWindow = workspace.rootTilingContainer.hasSingleLeafWindowRecursive &&
-                workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive.first === window
             let focusGeometry = isInFocusMode ? FocusMode.shared.baseGeometry(for: workspace) : nil
             let monitor = focusGeometry?.monitor ?? workspace.workspaceMonitorInfo
             let rect = monitor.visibleRectPaddedByOuterGaps
-            let baseWidth: CGFloat? = if let focusGeometry {
-                focusGeometry.frame.width
-            } else if isAdaptiveLayoutEnabled && workspace.loneAdaptiveWindow === window {
-                adaptiveWorkspaceRect(available: rect, footprint: TilingFootprint(columns: 1, rows: 1), config: config.adaptiveLayout).width
-            } else if !isAdaptiveLayoutEnabled && isLegacyLoneTilingWindow {
-                config.singleWindowWidth(
-                    monitorWidth: monitor.width,
-                    availableWidth: rect.width,
-                    height: rect.height - 1,
-                )
-            } else {
-                nil
-            }
-            if let baseWidth {
+            if let baseWidth = focusGeometry?.frame.width ?? WorkspaceSizing(workspace).baseWidth(for: window) {
                 let currentWidth = window.singleWindowWidth(base: baseWidth, available: rect.width)
-                let requestedWidth: CGFloat = switch args.units.val {
-                    case .set(let unit): CGFloat(unit)
-                    case .add(let unit): currentWidth + CGFloat(unit)
-                    case .subtract(let unit): currentWidth - CGFloat(unit)
-                }
+                let requestedWidth = requestedSize(currentWidth)
                 let newWidth = window.clampedSingleWindowWidth(requestedWidth, available: rect.width)
                 window.singleWindowWidthAdjustment = newWidth - baseWidth
                 return .succ
@@ -107,48 +87,20 @@ struct ResizeCommand: Command {
                 parent: parent,
                 workspace: workspace,
             ) else { return .fail }
-            let requestedHeight: CGFloat = switch args.units.val {
-                case .set(let unit): CGFloat(unit)
-                case .add(let unit): currentHeight + CGFloat(unit)
-                case .subtract(let unit): currentHeight - CGFloat(unit)
-            }
             return resizeTiledVertically(
                 node: node,
                 parent: parent,
-                requestedPhysicalHeight: requestedHeight,
+                requestedPhysicalHeight: requestedSize(currentHeight),
                 workspace: workspace,
             ) == nil ? .fail : .succ
         }
 
         if orientation == .h,
            let workspace = node.nodeWorkspace,
-           config.adaptiveLayout.enabled.getValue(for: workspace.workspaceMonitorInfo),
            target.windowOrNil.flatMap({ FocusMode.shared.frame(for: $0, in: workspace) }) == nil,
-           let currentWidth = adaptiveCurrentPhysicalWidth(of: node, in: parent, workspace: workspace)
+           WorkspaceSizing(workspace).resizeColumn(node, in: parent, independent: args.independent, requested: requestedSize)
         {
-            let requestedWidth: CGFloat = switch args.units.val {
-                case .set(let unit): CGFloat(unit)
-                case .add(let unit): currentWidth + CGFloat(unit)
-                case .subtract(let unit): currentWidth - CGFloat(unit)
-            }
-            if args.independent,
-               resizeAdaptiveHorizontallyIndependently(
-                   node: node,
-                   parent: parent,
-                   requestedPhysicalWidth: requestedWidth,
-                   workspace: workspace,
-               ) != nil
-            {
-                return .succ
-            }
-            if resizeAdaptiveHorizontally(
-                node: node,
-                parent: parent,
-                requestedPhysicalWidth: requestedWidth,
-                workspace: workspace,
-            ) != nil {
-                return .succ
-            }
+            return .succ
         }
 
         let visibleChildren = tiledParticipatingChildren(parent)
@@ -182,6 +134,14 @@ struct ResizeCommand: Command {
 
         node.setWeight(orientation, node.getWeight(orientation) + diff)
         return .succ
+    }
+
+    private func requestedSize(_ current: CGFloat) -> CGFloat {
+        switch args.units.val {
+            case .set(let unit): CGFloat(unit)
+            case .add(let unit): current + CGFloat(unit)
+            case .subtract(let unit): current - CGFloat(unit)
+        }
     }
 
     /// Floating windows are resized around their centre and kept inside the monitor.
