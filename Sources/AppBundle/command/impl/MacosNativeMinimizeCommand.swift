@@ -7,6 +7,7 @@ struct MacosNativeMinimizeCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
+        guard !serverArgs.isReadOnly else { return .fail(io.err("macos-native-minimize is unavailable in read-only mode")) }
         // resolveTargetOrReportError on already minimized windows will always fail
         // It would be easier if minimized windows were part of the workspace in tree hierarchy
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }

@@ -265,18 +265,12 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: CGPoint?, _ size: CGSize?) {
+    func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: CGPoint?, _ size: CGSize?, until deadline: DispatchTime) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        let semaphore = DispatchSemaphore(value: 0)
-        let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
-            try? disableAnimations(app: axApp.threadGuarded, job) {
+        _ = withWindowForTermination(windowId, until: deadline) { [axApp] window, job -> Void? in
+            try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
-            semaphore.signal()
-        }
-        switch job.isCancelled {
-            case true: return
-            case false: semaphore.wait()
         }
     }
 
@@ -298,15 +292,27 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func getAxRectForTermination(_ windowId: OpaqueWindowId) -> Rect? {
-        let future = CompletableFuture<Rect?>()
-        let job = withWindowAsync(windowId, .nonCancellable) { window, job in
-            future.complete(try AppBundle::getAxRect(window: window, job: job))
+    func getAxRectForTermination(_ windowId: OpaqueWindowId, until deadline: DispatchTime) -> Rect? {
+        withWindowForTermination(windowId, until: deadline) { window, job in
+            try AppBundle::getAxRect(window: window, job: job)
         }
-        return switch job.isCancelled {
-            case true: nil
-            case false: future.blockingGet()
+    }
+
+    // The AX worker can already have dropped the window while the main model still knows about it.
+    // Always complete the wait, even for a missing window, and bound it if the worker has stopped.
+    private func withWindowForTermination<T: Sendable>(
+        _ windowId: OpaqueWindowId,
+        until deadline: DispatchTime,
+        _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> T?,
+    ) -> T? {
+        guard let thread, let nativeId = windowIdMapping.forward[windowId], DispatchTime.now() < deadline else { return nil }
+        let expires = min(deadline, DispatchTime.now() + .milliseconds(500))
+        let future = CompletableFuture<T?>()
+        thread.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [windows] job in
+            guard DispatchTime.now() < expires else { return }
+            future.complete(try? windows.threadGuarded[nativeId].flatMap { try body($0.ax, job) })
         }
+        return future.blockingGet(until: expires).flatMap { $0 }
     }
 
     func isWindowHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> Bool {

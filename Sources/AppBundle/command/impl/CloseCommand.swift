@@ -6,6 +6,13 @@ struct CloseCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
+        await run(env, io, server: serverArgs)
+    }
+
+    @MainActor
+    func run(_ env: CmdEnv, _ io: CmdIo, server: ServerArgs) async -> BinaryExitCode {
+        // Both close paths change the model, and quitting the app bypasses the AX write guard.
+        guard !server.isReadOnly else { return .fail(io.err("close is unavailable in read-only mode")) }
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
         guard let window = target.windowOrNil else {
             return .fail(io.err("Empty workspace"))

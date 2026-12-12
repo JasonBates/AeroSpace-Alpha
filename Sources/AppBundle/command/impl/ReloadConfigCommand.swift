@@ -53,7 +53,7 @@ struct ReloadConfigResult {
         resetHotKeys()
         config = parseResult.config
         configUrl = result.configUrl
-        await activateMode_nonCancellable(activeMode)
+        await activateMode_nonCancellable(config.modeAfterReload(activeMode))
         syncStartAtLogin()
         syncFocusFollowsMouse(config)
         syncConfigFileWatcher()
