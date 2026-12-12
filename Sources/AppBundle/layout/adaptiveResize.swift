@@ -387,7 +387,7 @@ func enforceAdaptiveHorizontalMinimums(
 
 /// Without adaptive layout there is no configured width floor, only the minimums apps have shown
 /// (`ObservedMinimumSize`). They take space from the other children while they all fit; when they
-/// can't, the weights are left as they are.
+/// can't, keep the ordinary split unless a tile would disappear.
 @MainActor
 func enforceObservedHorizontalMinimums(
     children: [TreeNode],
@@ -395,18 +395,22 @@ func enforceObservedHorizontalMinimums(
     horizontalGap: CGFloat,
 ) {
     guard children.count > 1 else { return }
+    let insets = children.indices.map { adaptiveGapInset(index: $0, count: children.count, gap: horizontalGap) }
     let minimumRawWidths = children.indices.map { index in
-        adaptiveMinimumPhysicalWidth(children[index], minimumWindowWidth: 1, horizontalGap: horizontalGap) +
-            adaptiveGapInset(index: index, count: children.count, gap: horizontalGap)
+        adaptiveMinimumPhysicalWidth(children[index], minimumWindowWidth: 1, horizontalGap: horizontalGap) + insets[index]
     }
     // The widths layoutTiles would give the children: it spreads the weight deficit equally
     let current = children.map { $0.getWeight(.h) }
     let delta = (width - current.reduce(0, +)) / CGFloat(children.count)
     let projected = current.map { $0 + delta }
-    guard minimumRawWidths.reduce(0, +) <= width,
-          zip(projected, minimumRawWidths).contains(where: { $0 < $1 - adaptiveGeometryEpsilon })
-    else { return }
-    let result = adaptiveLowerBoundedAllocation(desired: projected, minimums: minimumRawWidths, total: width)
+    // A much smaller display can make the equal deduction exceed a child's whole share.
+    // Scale the previous split instead. Even when learned floors cannot fit, reserve tile space.
+    let tileFloor = min(1, width / CGFloat(children.count))
+    let geometricMinimums = insets.map { $0 + tileFloor }
+    let minimums = minimumRawWidths.reduce(0, +) <= width ? minimumRawWidths : geometricMinimums
+    guard zip(projected, minimums).contains(where: { $0 < $1 - adaptiveGeometryEpsilon }) else { return }
+    let wouldCollapse = zip(projected, geometricMinimums).contains { $0 < $1 - adaptiveGeometryEpsilon }
+    let result = adaptiveLowerBoundedAllocation(desired: wouldCollapse ? current : projected, minimums: minimums, total: width)
     for (child, weight) in zip(children, result) {
         child.setLayoutWeight(.h, weight)
     }

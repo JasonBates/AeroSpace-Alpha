@@ -228,7 +228,7 @@ extension TilingContainer {
         var virtualPoint = virtual.topLeftCorner
         let children = layoutChildren(adaptiveLayoutEnabled: context.adaptiveLayoutEnabled)
         let configuredGap = context.resolvedGaps.inner.get(orientation).toDouble()
-        var rawGap = context.adaptiveLayoutEnabled && orientation == .h
+        var rawGap = orientation == .h
             ? adaptiveEffectiveHorizontalGap(configuredGap: configuredGap, width: width, childCount: children.count)
             : configuredGap
 
