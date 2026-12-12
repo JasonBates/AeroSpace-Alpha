@@ -1,7 +1,14 @@
 import AppKit
 import Common
 
-@MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
+// A held reading was deliberately rejected. Reconsider the same window once the hold
+// expires or is cancelled, without repeatedly requesting native focus during the hold.
+private struct NativeFocusReading: Equatable {
+    let windowId: OpaqueWindowId?
+    let held: Bool
+}
+
+@MainActor private var lastNativeFocusReading: NativeFocusReading?
 
 /// Reads the native focused window and adopts it (see updateFocusCache).
 ///
@@ -23,17 +30,21 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
 }
 
 /// The data should flow (from nativeFocused to focused) and
-///                      (from nativeFocused to lastKnownNativeFocusedWindowId)
+///                      (from nativeFocused to lastNativeFocusReading)
 /// Alternative names: takeFocusFromMacOs, syncFocusFromMacOs
 @MainActor func updateFocusCache(_ nativeFocused: Window?) {
     if nativeFocused?.parent is MacosPopupWindowsContainer { return }
     if let nativeFocused, nativeFocused.lifeStatus != .alive {
-        lastKnownNativeFocusedWindowId = nil
+        lastNativeFocusReading = nil
         return
     }
-    if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
+    let now = Date.now
+    if let hold = workspaceFocusHold, hold.hasExpired(at: now) { workspaceFocusHold = nil }
+    let held = nativeFocused.map { isPulledOffHeldWorkspace($0, hold: workspaceFocusHold, now: now) } ?? false
+    let reading = NativeFocusReading(windowId: nativeFocused?.windowId, held: held)
+    if reading != lastNativeFocusReading {
         var isAdopted = true
-        if let nativeFocused, isPulledOffHeldWorkspace(nativeFocused, hold: workspaceFocusHold) {
+        if held {
             // Keep the workspace, and take the keystrokes from the parked window macOS keyed
             if let window = globalFocus.windowOrNil {
                 window.nativeFocus()
@@ -48,14 +59,14 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
             if let nativeFocused, !isActivationArtifact(nativeFocused) {
                 // focusWindow() fails while the window has no visualWorkspace yet (still parked in the
                 // minimized/hidden container, about to be relayouted by normalizeLayoutReason). Leave
-                // lastKnownNativeFocusedWindowId stale so the next refresh retries once it's back in the
+                // lastNativeFocusReading stale so the next refresh retries once it's back in the
                 // tree, instead of giving up on adopting focus for it permanently.
                 isAdopted = nativeFocused.focusWindow()
             }
         }
-        if isAdopted { lastKnownNativeFocusedWindowId = nativeFocused?.windowId }
+        if isAdopted { lastNativeFocusReading = reading }
     }
-    nativeFocused?.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
+    (nativeFocused?.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
 }
 
 /// A window closing never changes the workspace. When the focused window leaves a workspace, macOS hands
@@ -68,6 +79,8 @@ func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pi
 struct WorkspaceFocusHold: Equatable {
     let workspaceName: String
     let since: Date
+
+    func hasExpired(at now: Date) -> Bool { since.distance(to: now) >= 1 }
 }
 
 @MainActor var workspaceFocusHold: WorkspaceFocusHold? = nil
@@ -101,7 +114,7 @@ struct WorkspaceFocusHold: Equatable {
 }
 
 @MainActor func isPulledOffHeldWorkspace(_ nativeFocused: Window, hold: WorkspaceFocusHold?, now: Date = .now) -> Bool {
-    guard let hold, hold.since.distance(to: now) < 1 else { return false }
+    guard let hold, !hold.hasExpired(at: now) else { return false }
     let focus = globalFocus
     return focus.workspace.name == hold.workspaceName && nativeFocused.visualWorkspace != focus.workspace
 }

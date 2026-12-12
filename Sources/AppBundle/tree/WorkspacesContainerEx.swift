@@ -4,10 +4,16 @@ import Foundation
 extension WorkspacesContainer {
     @MainActor func setVisibleWorkspace(_ workspace: Workspace) -> Bool {
         if !bindWorkspace(workspace) { return false }
-        if visibleWorkspaceNameOrStale == workspace.name { return true }
+        showBoundWorkspace(workspace)
+        return true
+    }
+
+    // Automatic fallback after unplugging a screen changes visibility without replacing the saved home.
+    @MainActor func showBoundWorkspace(_ workspace: Workspace) {
+        check(workspace.parent === self)
+        if visibleWorkspaceNameOrStale == workspace.name { return }
         prevVisibleWorkspaceName = visibleWorkspaceNameOrStale
         visibleWorkspaceNameOrStale = workspace.name
-        return true
     }
 
     @MainActor func getVisibleWorkspaceOrCreate(parent: Monitor) -> Workspace {

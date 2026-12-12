@@ -76,11 +76,13 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
                 case .workspacesContainer(let it):
                     let homePoint = monitor.info.rect.topLeftCorner
                     homeMonitorPointToVisibleWorkspaceName[homePoint] = it.visibleWorkspaceNameOrStale
-                    for workspace in it.children {
-                        if let workspace = workspace as? Workspace {
-                            workspaceNameToHomeMonitorPoint[workspace.name] = homePoint
+                    let fallback = mainMonitor.getWorkspacesContainerOrCreate()
+                    for workspace in it.children.filterIsInstance(of: Workspace.self) {
+                        workspaceNameToHomeMonitorPoint[workspace.name] = homePoint
+                        workspace.bind(to: fallback, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+                        if workspace.name == focusedWorkspaceNameIfInitialized {
+                            fallback.showBoundWorkspace(workspace)
                         }
-                        workspace.bind(to: mainMonitor.getWorkspacesContainerOrCreate(), adaptiveWeight: 1, index: INDEX_BIND_LAST)
                     }
             }
         }
@@ -112,7 +114,8 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
         let container = monitor.getWorkspacesContainerOrCreate()
         for workspace in Workspace.all where workspaceNameToHomeMonitorPoint[workspace.name] == point {
             workspaceNameToHomeMonitorPoint[workspace.name] = nil
-            if workspace.isVisible { continue } // Shown elsewhere meanwhile: it stays there
+            // An explicit placement already cleared the saved home. A workspace still visible
+            // here was shown automatically on disconnect and should follow its monitor back.
             _ = container.bindWorkspace(workspace)
         }
         // Only a monitor that has just appeared: one that was already there keeps showing what it showed

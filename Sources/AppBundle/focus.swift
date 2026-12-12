@@ -49,16 +49,25 @@ private struct FrozenFocus: AeroAny, Equatable, Sendable {
     }
 }
 
-@MainActor private var _focus: FrozenFocus = {
+@MainActor private var _focus: FrozenFocus?
+
+// Creating the initial focus asks Monitor for a visible workspace. Monitor reconfiguration
+// must be able to check for an existing focus without triggering that initialization.
+@MainActor var focusedWorkspaceNameIfInitialized: String? { _focus?.workspaceName }
+
+@MainActor private var currentFocus: FrozenFocus {
+    if let _focus { return _focus }
     let monitor = mainMonitorInfo
-    return FrozenFocus(windowId: nil, workspaceName: monitor.visibleWorkspace.name, monitorId_oneBased: monitor.monitorId_oneBased ?? 0)
-}()
+    let focus = FrozenFocus(windowId: nil, workspaceName: monitor.visibleWorkspace.name, monitorId_oneBased: monitor.monitorId_oneBased ?? 0)
+    _focus = focus
+    return focus
+}
 
 /// Global focus.
 /// Commands must be cautious about accessing this property directly. There are legitimate cases.
 /// But, in general, commands must firstly check --window-id, --workspace, AEROSPACE_WINDOW_ID env and
 /// AEROSPACE_WORKSPACE env before accessing the global focus.
-@MainActor var globalFocus: LiveFocus { _focus.live }
+@MainActor var globalFocus: LiveFocus { currentFocus.live }
 
 @MainActor
 func resolveFocusAfterWindowRemoval(wasFocused: Bool, previousWindow: Window?, workspace: Workspace) -> LiveFocus {
@@ -69,19 +78,21 @@ func resolveFocusAfterWindowRemoval(wasFocused: Bool, previousWindow: Window?, w
 }
 
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
-    if _focus == newFocus.frozen { return true }
+    if currentFocus == newFocus.frozen && newFocus.workspace.isVisible { return true }
     let oldFocus = globalFocus
     // Normalize mruWindow when focus away from a workspace
     if oldFocus.workspace != newFocus.workspace {
         oldFocus.windowOrNil?.markAsMostRecentChild()
     }
 
+    // A window change inside a temporarily displaced workspace is not an explicit move to this monitor.
+    guard newFocus.workspace.isVisible || newFocus.workspace.workspaceMonitorInfo.setVisibleWorkspace(newFocus.workspace) else { return false }
     _focus = newFocus.frozen
-    let status = newFocus.workspace.workspaceMonitorInfo.setVisibleWorkspace(newFocus.workspace)
+    if oldFocus.workspace != newFocus.workspace { workspaceFocusHold = nil }
 
     newFocus.windowOrNil?.markAsMostRecentChild()
     FocusedWindowBorder.shared.refresh() // Right away, not after the next layout pass
-    return status
+    return true
 }
 extension Window {
     @MainActor func focusWindow() -> Bool {
@@ -108,7 +119,7 @@ extension Workspace {
     }
 }
 
-@MainActor private var _lastKnownFocus: FrozenFocus = _focus
+@MainActor private var _lastKnownFocus: FrozenFocus = currentFocus
 
 // Used by workspace-back-and-forth
 @MainActor var _prevFocusedWorkspaceName: String? = nil {
