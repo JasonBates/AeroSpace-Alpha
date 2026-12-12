@@ -56,6 +56,117 @@ final class StandardUseSimulationTest: XCTestCase {
         day.report("workspace-history-summon-moves")
     }
 
+    func testScratchWorkspaceDuringWorkAndPlanning() async throws {
+        try await exerciseScratchWorkspace(monitors: lifecycleMonitors(2), adaptive: false)
+    }
+
+    func testScratchWorkspaceBetweenPortraitAndLandscapeDisplays() async throws {
+        try await exerciseScratchWorkspace(monitors: standardUseTopology(1), adaptive: true)
+    }
+
+    private func exerciseScratchWorkspace(monitors: [MonitorInfo], adaptive: Bool) async throws {
+        config.adaptiveLayout.enabled = .constant(adaptive)
+        let day = LifecycleScenario(monitors: monitors)
+        let work = Workspace.get(byName: "work")
+        let planning = Workspace.get(byName: "planning")
+        let scratch = Workspace.get(byName: "media")
+        let primary = try XCTUnwrap(monitors.first(where: \.isMain))
+        let secondary = try XCTUnwrap(monitors.first(where: { !$0.isMain }))
+        XCTAssertTrue(primary.setVisibleWorkspace(work))
+        XCTAssertTrue(secondary.setVisibleWorkspace(planning))
+
+        func open(_ role: String, in workspace: Workspace) -> TestWindow {
+            let app = TestApp(pid: Int32(700 + day.windows.count), bundleId: "test.\(role)")
+            return day.open(in: workspace.rootTilingContainer, app: app)
+        }
+        let research = open("research", in: work)
+        let editor = open("editor", in: work)
+        let notes = open("notes", in: work)
+        let calendar = open("calendar", in: planning)
+        let tasks = open("tasks", in: planning)
+        let reference = open("reference", in: planning)
+        let player = open("player", in: scratch)
+        let workWindows = [research, editor, notes]
+        let planningWindows = [calendar, tasks, reference]
+
+        // Consult a source, edit the draft, check the schedule and make a task.
+        try await day.command("focus --window-id \(research.windowId)")
+        try await day.command("focus --window-id \(editor.windowId)")
+        try await day.command("resize width +100")
+        try await day.command("focus --window-id \(calendar.windowId)")
+        try await day.command("layout --root tiles vertical")
+        try await day.command("focus --window-id \(tasks.windowId)")
+        try await day.command("resize height +50")
+        try await day.command("workspace work")
+        XCTAssertTrue(globalFocus.windowOrNil === editor, day.context)
+        let original = try await day.frames(workWindows + planningWindows)
+
+        func checkPlayer(on monitor: MonitorInfo) async throws {
+            XCTAssertTrue(monitor.visibleWorkspace === scratch, day.context)
+            XCTAssertTrue(globalFocus.windowOrNil === player, day.context)
+            let frame = try await day.frames([player])[0]
+            XCTAssertGreaterThanOrEqual(frame.minX, monitor.visibleRect.minX, day.context)
+            XCTAssertGreaterThanOrEqual(frame.minY, monitor.visibleRect.minY, day.context)
+            XCTAssertLessThanOrEqual(frame.maxX, monitor.visibleRect.maxX, day.context)
+            XCTAssertLessThanOrEqual(frame.maxY, monitor.visibleRect.maxY, day.context)
+            try await day.assertFrames(workWindows + planningWindows, equalTo: original)
+        }
+
+        func checkDesks(_ focused: TestWindow) async throws {
+            XCTAssertTrue(globalFocus.windowOrNil === focused, day.context)
+            XCTAssertTrue(primary.visibleWorkspace === work, day.context)
+            XCTAssertTrue(secondary.visibleWorkspace === planning, day.context)
+            XCTAssertFalse(scratch.isVisible, day.context)
+            XCTAssertTrue(player.nodeWorkspace === scratch, day.context)
+            XCTAssertTrue(workWindows.allSatisfy { $0.nodeWorkspace === work }, day.context)
+            XCTAssertTrue(planningWindows.allSatisfy { $0.nodeWorkspace === planning }, day.context)
+            try await day.assertFrames(workWindows + planningWindows, equalTo: original)
+        }
+
+        // A quick visit can use history. Check the next typing target before explicitly focusing anything.
+        try await day.command("summon-workspace media")
+        try await checkPlayer(on: primary)
+        XCTAssertTrue(secondary.visibleWorkspace === planning, day.context)
+        try await day.command("workspace-back-and-forth")
+        try await checkDesks(editor)
+
+        // Looking at another display changes history. Dismiss to the workspace the player actually covered.
+        try await day.command("focus --window-id \(notes.windowId)")
+        try await day.command("summon-workspace media")
+        try await day.command("workspace planning")
+        XCTAssertTrue(globalFocus.windowOrNil === tasks, day.context)
+        try await day.command("focus --window-id \(reference.windowId)")
+        try await day.command("workspace media")
+        try await checkPlayer(on: primary)
+        XCTAssertTrue(prevFocusedWorkspace === planning, day.context)
+        try await day.command("workspace work")
+        try await checkDesks(notes)
+
+        // Bring the player across while it is still visible. Restore the first display before summoning again.
+        try await day.command("workspace planning")
+        XCTAssertTrue(globalFocus.windowOrNil === reference, day.context)
+        try await day.command("summon-workspace media")
+        try await checkPlayer(on: secondary)
+        XCTAssertTrue(primary.visibleWorkspace === work, day.context)
+        try await day.command("workspace work")
+        XCTAssertTrue(globalFocus.windowOrNil === notes, day.context)
+        try await day.command("workspace planning")
+        try await checkDesks(reference)
+        try await day.command("workspace work")
+        try await day.command("summon-workspace media")
+        try await checkPlayer(on: primary)
+        XCTAssertTrue(secondary.visibleWorkspace === planning, day.context)
+        try await day.command("workspace work")
+        try await checkDesks(notes)
+        try await day.command("workspace planning")
+        try await checkDesks(reference)
+        try await day.command("summon-workspace media")
+        try await checkPlayer(on: secondary)
+        try await day.command("workspace-back-and-forth")
+        try await checkDesks(reference)
+        day.report("work-planning-scratch-adaptive-\(adaptive)")
+    }
+
     func testNestedKeyboardJoinSplitSwapAccordionAndBoundaryRoundTrips() async throws {
         let day = LifecycleScenario(monitors: lifecycleMonitors(1))
         config.adaptiveLayout.enabled = .constant(true)
