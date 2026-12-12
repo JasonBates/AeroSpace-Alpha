@@ -38,6 +38,30 @@ final class TraceCommandTest: XCTestCase {
         }
     }
 
+    func testTraceExplainsWhyNativeFocusWasIgnored() async throws {
+        setUpWorkspacesForTests()
+        workspaceFocusHold = nil
+        updateFocusCache(nil)
+        defer {
+            WindowTrace.clear()
+            workspaceFocusHold = nil
+            updateFocusCache(nil)
+        }
+        let work = globalFocus.workspace
+        let here = TestWindow.new(id: 81, parent: work.rootTilingContainer)
+        let parked = TestWindow.new(id: 82, parent: Workspace.get(byName: "private-project").rootTilingContainer)
+        XCTAssertTrue(here.focusWindow())
+        workspaceFocusHold = WorkspaceFocusHold(workspaceName: work.name, since: .now)
+        WindowTrace.start()
+        updateFocusCache(parked)
+        workspaceFocusHold = nil
+        updateFocusCache(parked)
+        let events = try await read("stop").events
+        XCTAssertEqual(events.map(\.operation), [.keepWorkspace, .ignoreParkedFocus])
+        XCTAssertTrue(events.allSatisfy { $0.windowId == parked.windowId && $0.outcome == .skipped })
+        XCTAssertTrue(globalFocus.windowOrNil === here)
+    }
+
     func testTraceOnlyCapturesFocusWhileRecording() async throws {
         setUpWorkspacesForTests()
         defer { WindowTrace.clear() }

@@ -12,6 +12,7 @@ enum WindowTrace {
     static let capacity = 256
 
     enum Operation: String, Codable {
+        case keepWorkspace, ignoreParkedFocus
         case frame, readFrame, focus, nativeFocus, close, minimize, unminimize, fullscreen, exitFullscreen
     }
 

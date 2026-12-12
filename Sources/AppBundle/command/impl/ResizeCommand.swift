@@ -14,13 +14,8 @@ struct ResizeCommand: Command {
            let frame = FocusMode.shared.frame(for: window, in: workspace)
         {
             let geometry = FocusMode.shared.baseGeometry(for: workspace)
-            let fullHeight = geometry.available.height - 1
-            let requestedHeight: CGFloat = switch args.units.val {
-                case .set(let unit): CGFloat(unit)
-                case .add(let unit): frame.height + CGFloat(unit)
-                case .subtract(let unit): frame.height - CGFloat(unit)
-            }
-            window.focusModeHeightAdjustment = min(fullHeight, max(min(FocusMode.minimumHeight, fullHeight), requestedHeight)) - geometry.frame.height
+            let requestedHeight = requestedSize(frame.height)
+            window.focusModeHeightAdjustment = geometry.clampedHeight(requestedHeight) - geometry.frame.height
             return .succ
         }
 

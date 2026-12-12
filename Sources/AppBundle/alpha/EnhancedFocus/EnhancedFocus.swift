@@ -29,6 +29,7 @@ import Common
     switch action {
         case .unchanged: break
         case .keepWorkspace:
+            _ = WindowTrace.begin(.keepWorkspace, id, outcome: .skipped)
             if let window = globalFocus.windowOrNil {
                 window.nativeFocus()
             } else {
@@ -37,9 +38,10 @@ import Common
         case .considerAdoption:
             // A minimized window may not have a visual workspace yet. Retry it when
             // normalization has put it back into the tree.
-            if let nativeFocused, !isActivationArtifact(nativeFocused) {
-                if nativeFocused.focusWindow() { nativeFocus.acknowledge(id) }
-            } else {
+            if let nativeFocused, isActivationArtifact(nativeFocused) {
+                _ = WindowTrace.begin(.ignoreParkedFocus, id, outcome: .skipped)
+                nativeFocus.acknowledge(id)
+            } else if nativeFocused?.focusWindow() ?? true {
                 nativeFocus.acknowledge(id)
             }
     }
