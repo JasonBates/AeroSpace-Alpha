@@ -63,10 +63,12 @@ final class TestWindow: Window, CustomStringConvertible {
         return reply
     }
 
+    private(set) var frameReasons: [WindowFrameReason] = []
     var delayedFrameRejection: FrameRejection?
     var delayFrameRejection = false
 
-    override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, onRejected: FrameRejection?) {
+    override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, reason: WindowFrameReason, onRejected: FrameRejection?) {
+        frameReasons.append(reason)
         let callback = onSetAxFrame
         onSetAxFrame = nil
         callback?()

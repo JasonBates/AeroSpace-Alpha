@@ -58,7 +58,7 @@ private struct AppServerTerminationHandler: TerminationHandler {
             MacWindow.allWindowsMap.values,
             until: deadline,
             pid: { $0.macApp.pid },
-            readRect: { $0.macApp.getAxRectForTermination($0.windowId, until: deadline) },
+            readRect: { $0.platform.getAxRectForTermination(until: deadline) },
         ) { window, rect in
             // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
             // that's why it's not allowed to use `.parent` call in here
@@ -66,7 +66,7 @@ private struct AppServerTerminationHandler: TerminationHandler {
             let monitorVisibleRect = monitor.visibleRect
             let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
             let point = centeredWindowOrigin(size: windowSize, in: monitorVisibleRect)
-            return window.macApp.setAxFrameForTermination(window.windowId, point, windowSize, until: deadline)
+            return window.platform.setAxFrameForTermination(point, windowSize, until: deadline)
         }
         if isDebug {
             let semaphore = DispatchSemaphore(value: 0)

@@ -14,7 +14,7 @@ struct CenterCommand: Command {
         guard let rect = try? await window.getAxRect(.nonCancellable) else { return .fail(io.err("Can't read the window's frame")) }
         let bounds = target.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
         let frame = floatingFrame(center: bounds.center, size: rect.size, within: bounds)
-        window.setAxFrame(frame.topLeftCorner, frame.size)
+        window.setAxFrame(frame.topLeftCorner, frame.size, reason: .center)
         return .succ
     }
 }

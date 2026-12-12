@@ -228,7 +228,7 @@ struct ResizeCommand: Command {
         }
         let frame = floatingFrame(center: rect.center, size: size, within: bounds)
         // A window on a hidden workspace is parked in a screen corner. Change only its size so it stays hidden
-        window.setAxFrame(workspace.isVisible ? frame.topLeftCorner : nil, frame.size)
+        window.setAxFrame(workspace.isVisible ? frame.topLeftCorner : nil, frame.size, reason: .resize)
         return .succ
     }
 }

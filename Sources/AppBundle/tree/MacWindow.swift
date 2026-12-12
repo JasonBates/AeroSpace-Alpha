@@ -3,6 +3,7 @@ import Common
 
 final class MacWindow: Window {
     let macApp: MacApp
+    var platform: MacWindowOperations { MacWindowOperations(app: macApp, windowId: windowId) }
     private var prevUnhiddenProportionalPositionInsideWorkspaceRect: Point?
 
     @MainActor private init(
@@ -27,7 +28,8 @@ final class MacWindow: Window {
         let bundleId = macApp.rawAppBundleId ?? ""
         let launchToken = launchPlacement.candidateToken(bundleId: bundleId)
         let nativeIdBeforeReads = macApp.nativeWindowId(of: windowId)
-        let rect = try await macApp.getAxRect(windowId, .cancellable)
+        let platform = MacWindowOperations(app: macApp, windowId: windowId)
+        let rect = try await platform.getAxRect(.cancellable)
         let fallbackWorkspace = isStartup
             ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
             : globalFocus.workspace
@@ -36,8 +38,8 @@ final class MacWindow: Window {
         guard case .succ(let reads) = try await readForInitialWindowRegistration(
             hasLaunchRequest: launchToken != nil,
             windowType: { try await macApp.getAxUiElementWindowType(windowId, windowLevel, .cancellable) },
-            isMinimized: { try await macApp.isMacosNativeMinimized(windowId, .cancellable) },
-            isFullscreen: { try await macApp.isMacosNativeFullscreen(windowId, .cancellable) },
+            isMinimized: { try await platform.isMacosNativeMinimized(.cancellable) },
+            isFullscreen: { try await platform.isMacosNativeFullscreen(.cancellable) },
         ) else {
             scheduleEnumerationRetry(.window(windowId))
             return allWindowsMap[windowId]
@@ -120,11 +122,11 @@ final class MacWindow: Window {
     }
 
     override func setNativeFullscreen(_ value: Bool) {
-        macApp.setNativeFullscreen(windowId, value)
+        platform.setNativeFullscreen(value)
     }
 
     override func setNativeMinimized(_ value: Bool) {
-        macApp.setNativeMinimized(windowId, value)
+        platform.setNativeMinimized(value)
     }
 
     // Explicit closes skip capture. A complete refresh has already classified the missing batch.
@@ -181,25 +183,25 @@ final class MacWindow: Window {
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
-    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == .succ(true) }
-    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == .succ(true) }
+    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await platform.isMacosNativeFullscreen(cm) == .succ(true) }
+    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await platform.isMacosNativeMinimized(cm) == .succ(true) }
     override func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
-        try await macApp.isMacosNativeFullscreen(windowId, cm).windowFlag
+        try await platform.isMacosNativeFullscreen(cm).windowFlag
     }
     override func isMacosMinimizedOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
-        try await macApp.isMacosNativeMinimized(windowId, cm).windowFlag
+        try await platform.isMacosNativeMinimized(cm).windowFlag
     }
     override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> ResOrTimeout<MacosWindowNativeState> {
-        try await macApp.getMacosWindowNativeState(windowId, cm) ?? .timeout
+        try await platform.getMacosWindowNativeState(cm) ?? .timeout
     }
 
     @MainActor override func nativeFocus() {
-        macApp.nativeFocus(windowId)
+        platform.nativeFocus()
     }
 
     override func closeAxWindow() {
         garbageCollect(skipClosedWindowsCache: true)
-        macApp.closeAndUnregisterAxWindow(windowId)
+        platform.close()
     }
 
     // todo it's part of the window layout and should be moved to layoutRecursive.swift
@@ -250,7 +252,7 @@ final class MacWindow: Window {
         // is still at its correct tiled position on the next relayout (since the computed target rect is
         // unchanged) and skip re-applying it, leaving tiling windows stuck hidden in the corner.
         lastAppliedLayoutPhysicalRect = nil
-        setAxFrame(p, nil)
+        setAxFrame(p, nil, reason: .hide)
     }
 
     @MainActor
@@ -273,7 +275,7 @@ final class MacWindow: Window {
                 newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
                 newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
 
-                setAxFrame(Point(x: newX, y: newY), nil)
+                setAxFrame(Point(x: newX, y: newY), nil, reason: .reveal)
             case .macosNativeFullscreenWindow, .macosNativeHiddenAppWindow, .macosNativeMinimizedWindow,
                  .macosPopupWindow, .tiling, .rootTilingContainer, .shimContainerRelation: break
         }
@@ -286,12 +288,12 @@ final class MacWindow: Window {
     }
 
     override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? {
-        try await macApp.getAxSize(windowId, cm)
+        try await platform.getAxSize(cm)
     }
 
-    override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, onRejected: FrameRejection?) {
-        macApp.setAxFrame(
-            windowId, topLeft, size,
+    override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, reason: WindowFrameReason, onRejected: FrameRejection?) {
+        platform.setAxFrame(
+            topLeft, size, reason: reason,
             observedMinimumSize: observedMinimumSize,
             nativeGeometryGeneration: nativeGeometryGeneration,
             onRejected: onRejected,
@@ -299,7 +301,7 @@ final class MacWindow: Window {
     }
 
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
-        try await macApp.getAxRect(windowId, cm)
+        try await platform.getAxRect(cm)
     }
 }
 
