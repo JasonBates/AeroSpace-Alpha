@@ -191,9 +191,10 @@ monitors.
 
 While a tiled window is alone, my `resize width +100` and
 `resize width -100` bindings widen or narrow it by 100 display points and keep
-it centred. The adjustment belongs only to that window and lasts until it
-closes or AeroSpace restarts. With multiple tiled windows, the same commands
-continue to resize tiles normally; on a window inside a vertical stack they
+it centred. When layout restoration is enabled, the adjustment survives an
+AeroSpace restart for the same open window. It applies to the configured width
+on the current display. Use `balance-sizes` to reset it. With multiple tiled
+windows, the same commands resize tiles normally. Inside a vertical stack they
 widen or narrow the whole stack, where `resize smart` would change its height.
 
 The [width-rules commit](https://github.com/JasonBates/AeroSpace-Alpha/commit/92be41f)

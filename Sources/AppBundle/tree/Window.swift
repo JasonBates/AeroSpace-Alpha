@@ -15,7 +15,7 @@ open class Window: TreeNode, Hashable {
     var isFullscreen: Bool = false
     var noOuterGapsInFullscreen: Bool = false
     var layoutReason: LayoutReason = .standard
-    // Temporary adjustment for this window while it is the only tiled window.
+    // Manual width adjustment shared by lone-window layout and Focus Mode.
     var singleWindowWidthAdjustment: CGFloat = 0
     // Height adjustment applies only in Focus Mode and follows this window.
     var focusModeHeightAdjustment: CGFloat = 0

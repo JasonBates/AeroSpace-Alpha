@@ -77,10 +77,53 @@ final class PersistedLayoutTest: XCTestCase {
         assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(3), .window(9)]))
     }
 
+    func testLoneWidthAdjustmentSurvivesRestartForTheSameNativeWindow() async throws {
+        let before = window(1, Workspace.get(byName: "a").rootTilingContainer)
+        let original = capturePersistedLayout()
+        before.singleWindowWidthAdjustment = 300
+        let resized = capturePersistedLayout()
+        XCTAssertNotEqual(resized, original)
+        before.focusModeHeightAdjustment = 80
+        XCTAssertEqual(capturePersistedLayout(), resized)
+        let data = try JSONEncoder().encode(resized)
+        before.unbindFromParent()
+
+        let restart = Workspace.get(byName: "restart")
+        let after = TestWindow.new(id: 77, parent: restart.rootTilingContainer)
+        after.nativeWindowIdForTest = 1
+        let other = window(2, restart.rootTilingContainer)
+        try await applyPersistedLayout(JSONDecoder().decode(PersistedLayout.self, from: data), to: [other, after])
+
+        XCTAssertEqual(after.singleWindowWidth(base: 1270, available: 2540), 1570)
+        XCTAssertEqual(after.singleWindowWidth(base: 900, available: 1000), 1000)
+        XCTAssertEqual(after.focusModeHeightAdjustment, 0)
+        XCTAssertEqual(other.singleWindowWidthAdjustment, 0)
+        let restored = capturePersistedLayout()
+        after.singleWindowWidthAdjustment = 0
+        XCTAssertNotEqual(capturePersistedLayout(), restored)
+    }
+
+    func testVersionOneLayoutWithoutWidthAdjustmentDoesNotInferItFromWeight() async throws {
+        let json = """
+            {"version":1,"monitors":[{"topLeftX":0,"topLeftY":0,"visibleWorkspace":"a","workspaces":[
+                {"name":"a","floating":[],"parked":[],"root":{"layout":"tiles","orientation":"h","weight":1,
+                 "children":[{"window":{"_0":{"id":{"nativeWindowId":1,"pid":0,"bundleId":"bobko.AeroSpace.test-app"},"weight":1570}}}]}}
+            ]}]}
+            """
+        let saved = try JSONDecoder().decode(PersistedLayout.self, from: Data(json.utf8))
+        let after = window(1, Workspace.get(byName: "restart").rootTilingContainer)
+        let restored = try await applyPersistedLayout(saved, to: [after])
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(after.getWeight(.h), 1570)
+        XCTAssertEqual(after.singleWindowWidthAdjustment, 0)
+        XCTAssertEqual(after.singleWindowWidth(base: 1270, available: 2540), 1270)
+    }
+
     func testWindowOfAnotherProcessIsNotRestored() async throws {
         let a = Workspace.get(byName: "a")
         let b = Workspace.get(byName: "b")
         let before = window(1, a.rootTilingContainer, app: TestApp(pid: 100))
+        before.singleWindowWidthAdjustment = 300
         let saved = capturePersistedLayout()
         before.unbindFromParent()
 
@@ -90,6 +133,7 @@ final class PersistedLayoutTest: XCTestCase {
         let restored = try await applyPersistedLayout(saved, to: [after])
 
         assertEquals(restored.count, 0)
+        XCTAssertEqual(after.singleWindowWidthAdjustment, 0)
         assertEquals(b.rootTilingContainer.layoutDescription, .h_tiles([.window(77)]))
     }
 
@@ -109,6 +153,21 @@ final class PersistedLayoutTest: XCTestCase {
         assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
         assertTrue(w2.parent === a.macOsNativeHiddenAppsWindowsContainer)
         assertEquals(w2.layoutReason, .macos(prevParentKind: .tilingContainer))
+    }
+
+    func testParkedWindowKeepsItsWidthWhenRestoredAsATile() async throws {
+        let a = Workspace.get(byName: "a")
+        let parked = window(1, a.macOsNativeHiddenAppsWindowsContainer)
+        parked.layoutReason = .macos(prevParentKind: .tilingContainer)
+        parked.singleWindowWidthAdjustment = -75
+        let saved = try JSONEncoder().encode(capturePersistedLayout())
+        parked.singleWindowWidthAdjustment = 0
+        parked.layoutReason = .standard
+        scatter([parked], onto: Workspace.get(byName: "restart"))
+
+        try await applyPersistedLayout(JSONDecoder().decode(PersistedLayout.self, from: saved), to: [parked])
+        XCTAssertTrue(parked.parent === a.rootTilingContainer)
+        XCTAssertEqual(parked.singleWindowWidthAdjustment, -75)
     }
 
     func testSavedLayoutSurvivesEncoding() throws {
@@ -189,13 +248,16 @@ final class PersistedLayoutTest: XCTestCase {
     func testLateWindowGoesBackToItsWorkspaceOnce() async throws {
         let a = Workspace.get(byName: "a")
         let late = window(1, a.floatingWindowsContainer)
+        late.singleWindowWidthAdjustment = -120
         let saved = capturePersistedLayout()
         resetPersistedLayoutStateForTests(pending: saved)
 
         let focused = Workspace.get(byName: "focused")
+        late.singleWindowWidthAdjustment = 0
         late.bind(to: focused.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
         assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: late))
         assertTrue(late.parent === a.floatingWindowsContainer)
+        XCTAssertEqual(late.singleWindowWidthAdjustment, -120)
 
         // Placed once: from now on it is an ordinary window
         assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: late))
