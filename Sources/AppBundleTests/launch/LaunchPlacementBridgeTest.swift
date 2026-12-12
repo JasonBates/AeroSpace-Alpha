@@ -1,6 +1,7 @@
 @testable import AppBundle
 import AppKit
 import Darwin
+import Testing
 import XCTest
 
 private final class LaunchRunningApplicationStub: NSRunningApplication, @unchecked Sendable {

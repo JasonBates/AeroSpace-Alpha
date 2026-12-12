@@ -1,4 +1,5 @@
 @testable import AppBundle
+import Testing
 import XCTest
 
 // Upstream PR #2326: retry the refresh when an app didn't answer the window enumeration in time

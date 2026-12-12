@@ -1,5 +1,6 @@
 @testable import AppBundle
 import AppKit
+import Testing
 import XCTest
 
 // https://github.com/nikitabobko/AeroSpace/issues/1216 (upstream PR #2317), combined with the native-tab

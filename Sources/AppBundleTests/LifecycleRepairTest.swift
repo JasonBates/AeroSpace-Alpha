@@ -1,6 +1,7 @@
 @testable import AppBundle
 import AppKit
 import Common
+import Testing
 import XCTest
 
 @MainActor

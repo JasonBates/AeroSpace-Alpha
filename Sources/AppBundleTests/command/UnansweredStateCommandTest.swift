@@ -1,6 +1,7 @@
 @testable import AppBundle
 import ApplicationServices
 import Common
+import Testing
 import XCTest
 
 /// Commands that read a window's state once and act on it must not act on a guess when the app

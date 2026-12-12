@@ -1,6 +1,7 @@
 @testable import AppBundle
 import AppKit
 import Common
+import Testing
 import XCTest
 
 /// These scenarios run the production model/commands against synthetic windows, never a running MacApp.

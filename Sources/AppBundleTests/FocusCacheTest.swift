@@ -1,4 +1,5 @@
 @testable import AppBundle
+import Testing
 import XCTest
 
 // Upstream PR #2280, narrowed so that Cmd-Tab, Dock and notification clicks still bring a hidden workspace up.

@@ -1,4 +1,5 @@
 @testable import AppBundle
+import Testing
 import XCTest
 
 @MainActor

@@ -1,5 +1,6 @@
 @testable import AppBundle
 import Common
+import Testing
 import XCTest
 
 final class NativeFocusTest: XCTestCase {
