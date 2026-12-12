@@ -60,6 +60,42 @@ final class WindowManagementSafetyTest: XCTestCase {
         XCTAssertEqual(result.blockingGet(until: .now()), 42)
     }
 
+    func testTerminationSkipsOnlyAppsWhoseWorkerTimedOut() {
+        var reads: [Int32] = []
+        var writes: [Int32] = []
+        // Each entry represents a window of the given app. App 1 stalls on read, app 2 on write.
+        restoreWindowsForTermination(
+            [1, 1, 1, 2, 3, 2, 1, 3] as [Int32],
+            until: .distantFuture,
+            pid: { $0 },
+            readRect: { pid in
+                reads.append(pid)
+                return pid == 1 ? .timeout : .succ(nil)
+            },
+        ) { pid, rect in
+            XCTAssertNil(rect) // Completed without a rect, so the main-monitor fallback is still available.
+            writes.append(pid)
+            return pid == 2 ? .timeout : .succ(())
+        }
+        XCTAssertEqual(reads, [1, 2, 3, 3])
+        XCTAssertEqual(writes, [2, 3, 3])
+    }
+
+    func testTerminationStopsAtOverallDeadline() {
+        restoreWindowsForTermination(
+            [1],
+            until: .now(),
+            pid: { _ in 1 },
+            readRect: { _ in
+                XCTFail("Should not read after the shutdown deadline")
+                return .succ(nil)
+            },
+        ) { _, _ in
+            XCTFail("Should not write after the shutdown deadline")
+            return .succ(())
+        }
+    }
+
     func testTerminationAcceptsMissingWindow() {
         let result = CompletableFuture<Int?>()
         result.complete(nil)

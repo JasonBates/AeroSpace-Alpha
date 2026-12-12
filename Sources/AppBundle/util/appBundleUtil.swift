@@ -27,6 +27,26 @@ func centeredWindowOrigin(size: CGSize, in visibleRect: Rect) -> Point {
     Point(x: visibleRect.center.x - size.width / 2, y: visibleRect.center.y - size.height / 2)
 }
 
+/// Each app has one AX worker. After a wait expires, leave the remaining budget for other apps.
+/// A completed read with no rect still allows the usual main-monitor fallback.
+func restoreWindowsForTermination<W>(
+    _ windows: some Sequence<W>,
+    until deadline: DispatchTime,
+    pid: (W) -> pid_t,
+    readRect: (W) -> ResOrTimeout<Rect?>,
+    writeFrame: (W, Rect?) -> ResOrTimeout<Void>,
+) {
+    var timedOutApps: Set<pid_t> = []
+    for window in windows {
+        if DispatchTime.now() >= deadline { break }
+        let app = pid(window)
+        if timedOutApps.contains(app) { continue }
+        if case .timeout = readRect(window).flatMap({ writeFrame(window, $0) }) {
+            timedOutApps.insert(app)
+        }
+    }
+}
+
 private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
@@ -34,15 +54,19 @@ private struct AppServerTerminationHandler: TerminationHandler {
         if serverArgs.isReadOnly { return }
         // Bound the total time spent restoring windows, even if many apps are unresponsive.
         let deadline = DispatchTime.now() + .seconds(3)
-        for window in MacWindow.allWindowsMap.values {
-            if DispatchTime.now() >= deadline { break }
+        restoreWindowsForTermination(
+            MacWindow.allWindowsMap.values,
+            until: deadline,
+            pid: { $0.macApp.pid },
+            readRect: { $0.macApp.getAxRectForTermination($0.windowId, until: deadline) },
+        ) { window, rect in
             // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
             // that's why it's not allowed to use `.parent` call in here
-            let monitor = window.macApp.getAxRectForTermination(window.windowId, until: deadline)?.center.monitorApproximation ?? mainMonitorInfo
+            let monitor = rect?.center.monitorApproximation ?? mainMonitorInfo
             let monitorVisibleRect = monitor.visibleRect
             let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
             let point = centeredWindowOrigin(size: windowSize, in: monitorVisibleRect)
-            window.macApp.setAxFrameForTermination(window.windowId, point, windowSize, until: deadline)
+            return window.macApp.setAxFrameForTermination(window.windowId, point, windowSize, until: deadline)
         }
         if isDebug {
             let semaphore = DispatchSemaphore(value: 0)
