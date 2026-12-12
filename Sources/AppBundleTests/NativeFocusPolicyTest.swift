@@ -34,6 +34,18 @@ final class NativeFocusPolicyTest: XCTestCase {
         XCTAssertNil(policy.hold)
     }
 
+    func testEmptyReadingCanSettleAfterAeroSpaceBecomesFrontmost() {
+        var policy = NativeFocusPolicy()
+        policy.hold = WorkspaceFocusHold(workspaceName: "work", since: start)
+        _ = policy.observe(nil, currentWorkspace: "work", nativeWorkspace: nil, aeroSpaceIsFrontmost: false, now: start)
+        policy.acknowledge(nil)
+        let sameWindow = policy.observe(nil, currentWorkspace: "work", nativeWorkspace: nil, aeroSpaceIsFrontmost: true, now: start)
+        XCTAssertEqual(sameWindow, .unchanged)
+        XCTAssertNil(policy.hold)
+        let next = policy.observe(2, currentWorkspace: "work", nativeWorkspace: "other", aeroSpaceIsFrontmost: false, now: start)
+        XCTAssertEqual(next, .considerAdoption)
+    }
+
     func testReturningToAWindowOnTheHeldWorkspaceReleasesTheNextSwitch() {
         var policy = NativeFocusPolicy()
         policy.hold = WorkspaceFocusHold(workspaceName: "work", since: start)

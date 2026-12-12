@@ -32,7 +32,7 @@ struct NativeFocusPolicy {
         case considerAdoption
     }
 
-    private struct Reading: Equatable {
+    private struct Reading {
         let windowId: OpaqueWindowId?
         let held: Bool
     }
@@ -51,14 +51,15 @@ struct NativeFocusPolicy {
     ) -> Action {
         if hold?.hasExpired(at: now) == true { hold = nil }
         let held = windowId != nil && hold?.rejects(currentWorkspace: currentWorkspace, nativeWorkspace: nativeWorkspace, now: now) == true
-        let reading = Reading(windowId: windowId, held: held)
-        if reading == last { return .unchanged }
-        if held {
-            last = reading
-            return .keepWorkspace
-        }
+        // AeroSpace can become frontmost between two reports of no focused
+        // window. End the hold even when there is no new window to adopt.
         if hold?.hasSettled(windowId: windowId, workspace: nativeWorkspace, aeroSpaceIsFrontmost: aeroSpaceIsFrontmost) == true {
             hold = nil
+        }
+        if let last, last.windowId == windowId, last.held == held { return .unchanged }
+        if held {
+            last = Reading(windowId: windowId, held: true)
+            return .keepWorkspace
         }
         return .considerAdoption
     }
