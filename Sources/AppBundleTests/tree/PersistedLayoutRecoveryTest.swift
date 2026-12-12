@@ -162,4 +162,39 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         XCTAssertEqual(again.singleWindowWidthAdjustment, 110)
         XCTAssertTrue(again.isFloating)
     }
+
+    func testWindowAbsentThroughoutOneRestartStillRestoresAtTheNext() async throws {
+        let app = TestApp(pid: 101, bundleId: "test.example")
+        let original = tile(1, on: Workspace.get(byName: "remote"), app: app)
+        original.singleWindowWidthAdjustment = 300
+        _ = await restorePersistedLayoutAtStartup()
+        savePersistedLayoutIfChanged(to: url)
+
+        // AeroSpace restarts while the app keeps its first window on another macOS Space.
+        // A newly opened window from that very same process is visible and triggers a save.
+        setUpWorkspacesForTests()
+        loadPersistedLayout(from: url)
+        _ = await restorePersistedLayoutAtStartup()
+        let visible = tile(2, on: globalFocus.workspace, app: app)
+        visible.singleWindowWidthAdjustment = -50
+        XCTAssertTrue(app.windows.contains { $0 === original })
+        XCTAssertEqual(app.windows.count, 2)
+        savePersistedLayoutIfChanged(to: url)
+
+        // Both windows now appear, under fresh logical IDs but with the original native identities.
+        setUpWorkspacesForTests()
+        loadPersistedLayout(from: url)
+        _ = await restorePersistedLayoutAtStartup()
+        app.windows = []
+        let newWindow = tile(22, on: globalFocus.workspace, app: app)
+        newWindow.nativeWindowIdForTest = 2
+        let returning = tile(11, on: globalFocus.workspace, app: app)
+        returning.nativeWindowIdForTest = 1
+        XCTAssertEqual(persistedIdentity(of: returning), persistedIdentity(of: original))
+        assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: newWindow))
+        XCTAssertEqual(newWindow.singleWindowWidthAdjustment, -50)
+        assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: returning))
+        XCTAssertEqual(returning.nodeWorkspace?.name, "remote")
+        XCTAssertEqual(returning.singleWindowWidthAdjustment, 300)
+    }
 }
