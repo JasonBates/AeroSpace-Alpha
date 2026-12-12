@@ -77,7 +77,9 @@ def compare(refs, rounds, jobs):
             print(f"Building {key} {revisions[key][:8]}", file=sys.stderr)
             prepare(path, revisions[key], harness)
             versions[key] = swift(path, "--version").strip().splitlines()[0]
-            swift(path, "build", "--build-tests", "-c", "release", "--jobs", str(jobs))
+            # SwiftPM's release build alone can omit testable modules. Build through
+            # swift test, also verifying the output before starting measured rounds.
+            samples(swift(path, "test", "-c", "release", "--jobs", str(jobs), "--filter", "WorkflowBenchmark"))
         if len(set(versions.values())) != 1:
             raise ValueError(f"Different Swift toolchains: {versions}")
         for i in range(rounds):

@@ -27,7 +27,7 @@ Both must restore the starting layout. Timings include command parsing, simulate
 layout and checks within the sequence. They exclude CLI startup, real Accessibility
 calls and display updates. Use a native trial to check perceived latency.
 
-Each run discards five warm-up pairs and times 60 pairs. Four rounds alternate
+After one unmeasured test run per build, each run discards five warm-up pairs and times 60 pairs. Four rounds alternate
 which build goes first, giving 240 timings per workflow per revision.
 `--rounds` takes a positive even number. `--jobs` limits build parallelism.
 Negative median change means less time. Check the individual round medians

@@ -31,7 +31,8 @@ class ComparisonTests(unittest.TestCase):
             if command == "--version":
                 return "Swift"
             if command == "test":
-                order.append(path.name)
+                if "--skip-build" in args:
+                    order.append(path.name)
                 return output(120 if path.name == "baseline" else 90)
 
         with patch("compare.git", return_value="abc"), patch("compare.prepare"), \
