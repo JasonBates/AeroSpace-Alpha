@@ -2,14 +2,14 @@
 include::util/man-attributes.adoc[]
 :manname: aerospace-debug-windows
 // tag::purpose[]
-:manpurpose: Interactive command to record Accessibility API debug information to create bug reports
+:manpurpose: Inspect local window activity or record Accessibility information for a bug report
 // end::purpose[]
 
 // =========================================================== Synopsis
 == Synopsis
 [verse]
 // tag::synopsis[]
-aerospace debug-windows [-h|--help] [--window-id <window-id>|--health]
+aerospace debug-windows [-h|--help] [--window-id <window-id>|--health|--trace <action>]
 
 // end::synopsis[]
 
@@ -22,7 +22,9 @@ aerospace debug-windows [-h|--help] [--window-id <window-id>|--health]
 Use this command output to report bug reports about incorrect windows handling
 (e.g. some windows are floated when they shouldn't).
 
-For local refresh counters, use `--health` once.
+Use `--health` for local refresh counters. To investigate a focus change or a window
+that moved unexpectedly, use `--trace start`, reproduce the problem, then run
+`--trace stop`. This trace is independent of the interactive Accessibility recording.
 
 To record a window debugging session, follow these steps.
 
@@ -47,6 +49,13 @@ for another pass after incomplete reads, including repeated requests for the sam
 `retryBatches` counts nonempty batches when their timer fires. Multiple requests can
 share a timer or resolve before it fires. These counts are not individual timeout counts.
 No app names, window IDs or titles are included.
+
+--trace <action>::
+Keep the latest 256 events in memory. Recording is off at startup.
+`start` begins a fresh trace, `show` reads it, `stop` freezes it and `clear` stops
+recording and deletes the contents. Each action prints a JSON snapshot.
+The trace can reveal window positions and focus activity. Review it before sharing.
+No window titles, app names or command arguments are included.
 
 --window-id <window-id>::
 Print debug information of the specified window right away.

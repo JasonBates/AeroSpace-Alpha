@@ -112,9 +112,9 @@ func runSocketCommand(_ command: any Command, _ request: ClientRequest, _ token:
         workspaceName: request.workspace.flattenOptional(),
     )
     let result: CmdResult
-    // Aggregate diagnostics read only counters. Even Shell.run would refresh the
+    // Local diagnostics do not mutate the desktop. Even Shell.run would refresh the
     // model and invoke focus callbacks, perturbing the measurement.
-    if let debug = command as? DebugWindowsCommand, debug.args.health {
+    if let debug = command as? DebugWindowsCommand, debug.args.health || debug.args.trace != nil {
         let io = CmdIoImpl(stdin: .init(request.stdin))
         let code = await debug.run(env, io)
         result = CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))

@@ -77,10 +77,10 @@ extension PlannedTile {
             case .focus(let frame):
                 // Cache the override so leaving Focus Mode reapplies the tile.
                 window.lastAppliedLayoutPhysicalRect = frame
-                window.setAxFrame(frame.topLeftCorner, frame.size)
+                window.setAxFrame(frame.topLeftCorner, frame.size, reason: .focusMode)
             case .fullscreen(let frame):
                 window.lastAppliedLayoutPhysicalRect = nil
-                window.setAxFrame(frame.topLeftCorner, frame.size)
+                window.setAxFrame(frame.topLeftCorner, frame.size, reason: .fullscreen)
             case .tile(let frame):
                 window.isFullscreen = false
                 window.applyTiledFrame(frame)
@@ -94,16 +94,16 @@ extension Window {
         switch placement {
             case .unchanged: break
             case .focus(let frame):
-                setAxFrame(frame.topLeftCorner, frame.size)
+                setAxFrame(frame.topLeftCorner, frame.size, reason: .focusMode)
             case .restore(let frame):
                 lastFloatingSize = frame.size
                 savedFloatingFrame = SavedFloatingFrame(frame, in: bounds)
-                if frame != observed { setAxFrame(frame.topLeftCorner, frame.size) }
+                if frame != observed { setAxFrame(frame.topLeftCorner, frame.size, reason: .restore) }
             case .fullscreen(let frame):
-                setAxFrame(frame.topLeftCorner, frame.size)
+                setAxFrame(frame.topLeftCorner, frame.size, reason: .fullscreen)
                 isFullscreen = false
             case .move(let position):
-                setAxFrame(position, nil)
+                setAxFrame(position, nil, reason: .monitorMove)
             case .remember(let frame):
                 savedFloatingFrame = SavedFloatingFrame(frame, in: bounds)
         }

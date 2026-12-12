@@ -7,7 +7,7 @@ let subcommandDescriptions = [
     ["  close-all-windows-but-current", "On the focused workspace, close all windows but current"],
     ["  close", "Close the focused window"],
     ["  config", "Query AeroSpace config options"],
-    ["  debug-windows", "Interactive command to record Accessibility API debug information to create bug reports"],
+    ["  debug-windows", "Inspect local window activity or record Accessibility information for a bug report"],
     ["  echo", "Print arguments and interpolation variables to stdout"],
     ["  enable", "Temporarily disable window management"],
     ["  eval", "Send multiple commands to AeroSpace at once"],

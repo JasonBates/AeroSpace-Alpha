@@ -87,6 +87,7 @@ func resolveFocusAfterWindowRemoval(wasFocused: Bool, previousWindow: Window?, w
 
     // A window change inside a temporarily displaced workspace is not an explicit move to this monitor.
     guard newFocus.workspace.isVisible || newFocus.workspace.workspaceMonitorInfo.setVisibleWorkspace(newFocus.workspace) else { return false }
+    WindowTrace.focusChanged(from: currentFocus.windowId, to: newFocus.windowOrNil?.windowId)
     _focus = newFocus.frozen
     if oldFocus.workspace != newFocus.workspace { workspaceFocusHold = nil }
 

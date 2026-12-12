@@ -31,6 +31,16 @@ struct DebugWindowsCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
+        if let action = args.trace {
+            switch action {
+                case .start: WindowTrace.start()
+                case .show: break
+                case .stop: WindowTrace.stop()
+                case .clear: WindowTrace.clear()
+            }
+            return JSONEncoder.aeroSpaceDefault.encodeToString(WindowTrace.snapshot()).map { .succ(io.out($0)) }
+                ?? .fail(io.err("Failed to encode window trace"))
+        }
         if args.health {
             // Do not toggle recording or read a single window's Accessibility attributes here.
             return JSONEncoder.aeroSpaceDefault.encodeToString(refreshTotals).map { .succ(io.out($0)) }
