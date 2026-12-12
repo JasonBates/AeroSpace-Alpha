@@ -2,6 +2,12 @@ import AppKit
 import Common
 import PrivateApi
 
+// macOS 27.3 split assistive technology access from general app control. A trust request
+// may only add an entry in Settings. Resetting it would erase the request the user needs.
+func usesAppProtectionOverride(_ version: OperatingSystemVersion) -> Bool {
+    version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+}
+
 @MainActor
 func waitForAccessibilityPermission_nonCancellable() async {
     let options = [axTrustedCheckOptionPrompt: true]
@@ -13,7 +19,9 @@ func waitForAccessibilityPermission_nonCancellable() async {
             TrayMenuModel.shared.axPermissionStatus = .granted
             break
         }
-        if TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt {
+        if TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt,
+           !usesAppProtectionOverride(ProcessInfo.processInfo.operatingSystemVersion)
+        {
             resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
         }
         TrayMenuModel.shared.axPermissionStatus = .waiting

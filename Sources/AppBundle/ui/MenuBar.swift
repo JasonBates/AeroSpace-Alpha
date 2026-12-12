@@ -60,6 +60,11 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
             getExperimentalUISettingsMenu(viewModel: viewModel)
             openConfigButton()
             reloadConfigButton(warningsAsErrors: false)
+        } else if usesAppProtectionOverride(ProcessInfo.processInfo.operatingSystemVersion) {
+            Text("To move windows, allow AeroSpace in Privacy & Security")
+            Button("Open Settings for System & App Protection Override…") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension").orDie())
+            }
         } else {
             Button("AeroSpace requires accessibility permission to move windows") {
                 viewModel.axPermissionStatus = .waitingWithPrompt
