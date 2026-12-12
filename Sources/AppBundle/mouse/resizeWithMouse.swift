@@ -144,7 +144,7 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         guard let nativeWindowId,
               let window = Window.get(byNativeId: nativeWindowId, pid: pid),
-              try await isManipulatedWithMouse(window)
+              let target = try await mouseDragTarget(window)
         else {
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
@@ -153,7 +153,7 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
         resizeWithMouseTask = Task.startUnstructured {
             try checkCancellation(.cancellable)
             try await runLightSession(.ax(notif), token) {
-                try await resizeWithMouse(window)
+                try await resizeWithMouse(window, target: target)
             }
         }
     }
@@ -240,7 +240,9 @@ func adaptiveMouseAnchoredWorkspaceRect(
 private let adaptiveWeightBeforeResizeWithMouseKey = TreeNodeLocal<CGFloat>()
 
 @MainActor
-func resizeWithMouse(_ window: Window) async throws {
+func resizeWithMouse(_ window: Window, target: MouseDragTarget? = nil) async throws {
+    let target = target ?? MouseDragTarget(window)
+    guard target.canApply(window, buttonDown: isUnitTest || isLeftMouseButtonDown) else { return }
     resetClosedWindowsCache()
     switch window.windowParentCases {
         case nil: return
@@ -253,18 +255,14 @@ func resizeWithMouse(_ window: Window) async throws {
                 // Focus Mode is a reversible view. Ignore native sizing and let layout restore its frame.
                 return
             }
-            let parent = window.parent
-            let generation = window.nativeGeometryGeneration
-            guard let rect = try await window.getAxRect(.cancellable) else { return }
-            guard window.parent === parent, window.lifeStatus == .alive, window.nativeGeometryGeneration == generation else { return }
+            let rect = try await window.getAxRect(.cancellable)
+            guard target.canApply(window, buttonDown: isUnitTest || isLeftMouseButtonDown), let rect else { return }
             applyMouseResize(window, rect)
     }
 }
 
 @MainActor
 private func applyMouseResize(_ window: Window, _ observed: Rect) {
-    // Keep the button check and the gesture mutation in the same synchronous call.
-    guard isUnitTest || isLeftMouseButtonDown else { return }
     var rect = observed
     if let workspace = window.nodeWorkspace, FocusMode.shared.workspaceName == workspace.name {
         cancelResizeWithMouseGesture(for: workspace)

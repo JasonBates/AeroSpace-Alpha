@@ -276,15 +276,17 @@ final class MacApp: AbstractApp {
                 try setFrame(window, topLeft, size, job)
             }
             try job.checkCancellation()
-            // A failed AX write may leave the old size in place. It says nothing about the app's minimum.
-            guard accepted else { return reject() }
-            // Read the size back: an app that refuses to shrink shows its minimum size this way
-            guard let size, canLearnMinimumSize(afterSizeWrites: sizeWrites) else { return }
-            guard let observed = window.get(Ax.sizeAttr),
-                  observedMinimumSize.updated(requested: size, observed: observed) != observedMinimumSize else { return }
+            if !accepted { reject() }
+            // A position failure still allows size learning. A refused size can leave the old
+            // frame in place, so require evidence of shrinkage before treating it as a minimum.
+            guard let size, !serverArgs.isReadOnly, canLearnMinimumSize(afterSizeWrites: sizeWrites),
+                  let observed = window.get(Ax.sizeAttr) else { return }
+            let refusedAt = sizeWrites.last?.valueOrNil == nil ? observed : nil
+            guard refusedAt != nil || observedMinimumSize.updated(requested: size, observed: observed) != observedMinimumSize else { return }
             Task.startUnstructured { @MainActor in
-                guard let current = Window.get(byId: windowId), current.nativeGeometryGeneration == nativeGeometryGeneration else { return }
-                try await current.confirmObservedMinimumSize(requested: size)
+                guard !job.isCancelled, let current = Window.get(byId: windowId),
+                      current.nativeGeometryGeneration == nativeGeometryGeneration else { return }
+                try await current.confirmObservedMinimumSize(requested: size, refusedAt: refusedAt)
             }
         }
     }

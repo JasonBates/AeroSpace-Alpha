@@ -17,7 +17,7 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
 @MainActor
 func onWindowMoved(_ window: Window?, _ notif: String) async throws {
     guard let token: RunSessionGuard = .isServerEnabled else { return }
-    guard let window, try await isManipulatedWithMouse(window) else {
+    guard let window, let target = try await mouseDragTarget(window) else {
         // Windows hidden in the corner are moved only by AeroSpace itself. Some apps (e.g. wxWidgets-based ones) report
         // AXMoved on every position write, so refreshing here would make hideInCorner re-trigger itself forever
         if window?.isHiddenInCorner == true { return }
@@ -28,13 +28,14 @@ func onWindowMoved(_ window: Window?, _ notif: String) async throws {
     moveWithMouseTask = Task.startUnstructured {
         try checkCancellation(.cancellable)
         try await runLightSession(.ax(notif), token) {
-            try await moveWithMouse(window)
+            try await moveWithMouse(window, target: target)
         }
     }
 }
 
 @MainActor
-private func moveWithMouse(_ window: Window) async throws { // todo cover with tests
+private func moveWithMouse(_ window: Window, target: MouseDragTarget) async throws {
+    guard target.canApply(window, buttonDown: isLeftMouseButtonDown) else { return }
     resetClosedWindowsCache()
     switch window.windowParentCases {
         case .floatingWindowsContainer:
@@ -63,12 +64,9 @@ extension Window {
     /// Binds a floating window to the visible workspace of the monitor its centre is on
     @MainActor
     func bindFloatingWindowToMonitorUnderCenter() async throws {
-        guard lifeStatus == .alive, isFloating, let parent, let workspace = nodeWorkspace else { return }
-        let generation = nativeGeometryGeneration
-        guard let center = try await getCenter(.cancellable) else { return }
-        // A delayed native reply must not move a replacement tab or undo a concurrent lifecycle change.
-        guard nativeGeometryGeneration == generation, lifeStatus == .alive, isFloating,
-              self.parent === parent, nodeWorkspace === workspace else { return }
+        guard lifeStatus == .alive, isFloating, let workspace = nodeWorkspace else { return }
+        let target = MouseDragTarget(self)
+        guard let center = try await getCenter(.cancellable), target.isCurrent(self) else { return }
         let targetWorkspace = center.monitorApproximation.visibleWorkspace
         if targetWorkspace != workspace {
             bindAsFloatingWindow(to: targetWorkspace)
@@ -79,7 +77,6 @@ extension Window {
 @MainActor
 private func moveTilingWindow(_ window: Window) {
     noAwait {
-        guard isLeftMouseButtonDown else { return } // The mouse was released while runLightSession was awaiting. The drag is already finished
         currentlyManipulatedWithMouseWindowId = window.windowId
         window.lastAppliedLayoutPhysicalRect = nil
         let mouseLocation = mouseLocation

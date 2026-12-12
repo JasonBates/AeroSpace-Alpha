@@ -94,7 +94,7 @@ open class Window: TreeNode, Hashable {
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
-    @MainActor private var frameWriteRevision = 0
+    @MainActor private(set) var frameWriteRevision = 0
     @MainActor private var retryTiledFrame = false
 
     @MainActor

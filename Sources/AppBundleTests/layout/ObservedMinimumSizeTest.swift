@@ -34,10 +34,38 @@ final class ObservedMinimumSizeTest: XCTestCase {
 
     func testSizeIsNotLearnedAfterASizeWriteTimedOut() {
         assertTrue(canLearnMinimumSize(afterSizeWrites: [.succ(()), .succ(())]))
-        assertTrue(canLearnMinimumSize(afterSizeWrites: [.fail])) // Refused: the size read back is the app's answer
+        assertTrue(canLearnMinimumSize(afterSizeWrites: [.fail])) // Check whether the size changes after an explicit refusal
         assertFalse(canLearnMinimumSize(afterSizeWrites: [.timeout]))
         assertFalse(canLearnMinimumSize(afterSizeWrites: [.succ(()), .timeout]))
         assertFalse(canLearnMinimumSize(afterSizeWrites: [.timeout, .succ(())]))
+    }
+
+    func testExplicitRefusalOnlyTeachesTheAxisThatActuallyShrank() async throws {
+        let window = TestWindow.new(id: 1, parent: globalFocus.workspace.rootTilingContainer)
+        let target = Rect(topLeftX: 0, topLeftY: 0, width: 400, height: 300)
+        window.lastAppliedLayoutPhysicalRect = target
+        let old = CGSize(width: 1000, height: 900)
+        window.setAxFrame(nil, old)
+        try await window.confirmObservedMinimumSize(requested: target.size, refusedAt: old)
+        XCTAssertEqual(window.observedMinimumSize, ObservedMinimumSize())
+
+        window.setAxFrame(nil, CGSize(width: 570, height: 900))
+        try await window.confirmObservedMinimumSize(requested: target.size, refusedAt: old)
+        XCTAssertEqual(window.observedMinimumSize, ObservedMinimumSize(width: 570))
+
+        window.setAxFrame(nil, CGSize(width: 1000, height: 900))
+        try await window.confirmObservedMinimumSize(requested: target.size, refusedAt: old)
+        XCTAssertEqual(window.observedMinimumSize, ObservedMinimumSize(width: 570))
+    }
+
+    func testNewerWriteToSameTargetDiscardsOldMinimumSample() async throws {
+        let window = TestWindow.new(id: 1, parent: globalFocus.workspace.rootTilingContainer)
+        let target = Rect(topLeftX: 0, topLeftY: 0, width: 400, height: 300)
+        window.lastAppliedLayoutPhysicalRect = target
+        window.setAxFrame(nil, CGSize(width: 570, height: 800))
+        window.onGetAxSize = { window.setAxFrame(target.topLeftCorner, target.size) }
+        try await window.confirmObservedMinimumSize(requested: target.size, refusedAt: CGSize(width: 1000, height: 900))
+        XCTAssertEqual(window.observedMinimumSize, ObservedMinimumSize())
     }
 
     func testAdaptiveColumnGrowsToTheAppMinimumInsteadOfOverlappingItsNeighbour() async throws {

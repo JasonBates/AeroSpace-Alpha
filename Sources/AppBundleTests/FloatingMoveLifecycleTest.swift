@@ -15,6 +15,29 @@ final class FloatingMoveLifecycleTest: XCTestCase {
         try await resetManipulatedWithMouseIfPossible()
     }
 
+    func testFloatingLayoutIgnoresOldTabFrameDuringConcurrentRead() async throws {
+        let (left, _) = twoWorkspaces()
+        let window = TestWindow.new(id: 1, parent: left.floatingWindowsContainer, rect: rightFrame)
+        window.onGetAxRect = {
+            window.invalidateNativeWindowGeometry()
+            window.setAxFrame(self.leftFrame.topLeftCorner, self.leftFrame.size)
+        }
+
+        try await left.layoutWorkspace()
+
+        let actual = try await window.getAxRect(.nonCancellable)
+        XCTAssertEqual(actual, leftFrame)
+        XCTAssertEqual(window.setAxFrameCallCountForTest, 1)
+    }
+
+    func testCenterFromPreviousGestureCannotRebindFloatingWindow() async throws {
+        let (left, _) = twoWorkspaces()
+        let window = TestWindow.new(id: 1, parent: left.floatingWindowsContainer, rect: rightFrame)
+        window.onGetAxRect = { MouseDragTarget.beginGesture() }
+        try await window.bindFloatingWindowToMonitorUnderCenter()
+        XCTAssertTrue(window.nodeWorkspace === left)
+    }
+
     func testDelayedCenterDoesNotMoveReplacementNativeTab() async throws {
         let (left, right) = twoWorkspaces()
         let window = TestWindow.new(id: 1, parent: left.floatingWindowsContainer, rect: rightFrame)

@@ -115,9 +115,13 @@ extension TreeNode {
                 let windows = container.children.filterIsInstance(of: Window.self).filter { !$0.isAwaitingOnWindowDetected && $0.lifeStatus == .alive }
                 // todo make it parallel among different workspaces. Get rid of 'try await'
                 let cm = CancellationMode.cancellable
-                let rects = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getAxRect(cm) } // Probably not idempotent
-                for (window, windowRect) in zip(windows, rects) {
-                    guard window.parent === container, window.lifeStatus == .alive, !window.isAwaitingOnWindowDetected else { continue }
+                let rects = try await windows.mapConcurrentlyOnMain(cm) { window in
+                    let generation = window.nativeGeometryGeneration
+                    return (generation, try await window.getAxRect(cm))
+                }
+                for (window, (generation, windowRect)) in zip(windows, rects) {
+                    guard window.nativeGeometryGeneration == generation, window.parent === container,
+                          window.lifeStatus == .alive, !window.isAwaitingOnWindowDetected else { continue }
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
                     if window.windowId == currentlyManipulatedWithMouseWindowId { continue }
