@@ -4,14 +4,16 @@ import Common
 /// Nonactivating, click-through panels let the focused application keep keyboard and mouse input.
 @MainActor
 final class FocusDimmer {
-    static let shared = FocusDimmer()
-    static let panelLevel = NSWindow.Level.floating
+    private let panelLevel: NSWindow.Level
 
     private var panels: [FocusDimPanel] = []
     private var animationGeneration = 0
 
+    init(level: NSWindow.Level) {
+        panelLevel = level
+    }
+
     func show(around windowRect: Rect) {
-        guard !isUnitTest else { return }
         animationGeneration += 1
         let backdrop = FocusBackdrop(windowRect: windowRect, mainDisplayHeight: mainMonitorInfo.height)
         let screens = NSScreen.screens
@@ -19,7 +21,7 @@ final class FocusDimmer {
             panels.removeLast().orderOut(nil)
         }
         for (index, screen) in screens.enumerated() {
-            if index == panels.count { panels.append(FocusDimPanel()) }
+            if index == panels.count { panels.append(FocusDimPanel(level: panelLevel)) }
             let panel = panels[index]
             panel.setFrame(screen.frame, display: true)
             panel.dimmingView.hole = backdrop.cutout(on: screen.frame, bounds: panel.dimmingView.bounds)
@@ -38,7 +40,6 @@ final class FocusDimmer {
     }
 
     func hide() {
-        guard !isUnitTest else { return }
         animationGeneration += 1
         let generation = animationGeneration
         for panel in panels where panel.isVisible {
@@ -59,14 +60,14 @@ final class FocusDimmer {
 private final class FocusDimPanel: NSPanel {
     let dimmingView = FocusDimmingView()
 
-    init() {
+    init(level: NSWindow.Level) {
         super.init(
             contentRect: .zero,
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false,
         )
-        level = FocusDimmer.panelLevel
+        self.level = level
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false

@@ -231,7 +231,7 @@ private func layoutWorkspaces() async throws {
             workspace.allInhabitedLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
-        FocusedWindowBorder.shared.hide()
+        FocusOverlays.shared.hide()
         HideCornerCovers.shared.hideAll()
         return
     }
@@ -266,9 +266,7 @@ private func layoutWorkspaces() async throws {
         }
     }
     HideCornerCovers.shared.sync(coveredSpots)
-    FocusMode.shared.refreshBackdrop()
-
-    FocusedWindowBorder.shared.refresh()
+    FocusOverlays.shared.refreshAfterLayout()
 }
 
 @MainActor

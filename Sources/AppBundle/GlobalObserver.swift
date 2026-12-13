@@ -106,15 +106,15 @@ enum GlobalObserver {
             workspaceFocusHold = nil // A click is a request, not fallout of a close
             MouseDragTarget.beginGesture()
             mouseDownWasOnDesktop = isDesktop(at: mouseLocation)
-            FocusedWindowBorder.shared.startTracking()
+            FocusOverlays.shared.startTracking()
             if FocusMode.shared.stopIfClickedOutside(at: mouseLocation) {
                 scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseDown)
             }
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { @MainActor _ in
-            // Before the guard: leftMouseDown starts tracking even while AeroSpace is disabled
-            FocusedWindowBorder.shared.stopTracking()
+            // A drag may have started before AeroSpace was disabled.
+            FocusOverlays.shared.stopTracking()
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             let wasOnDesktop = mouseDownWasOnDesktop
             // todo reduce number of refreshSession in the callback

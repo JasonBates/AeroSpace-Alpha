@@ -9,14 +9,10 @@ import Common
 /// held, so a dragged or resized window keeps its border.
 @MainActor
 final class FocusedWindowBorder {
-    static let shared = FocusedWindowBorder()
-
     private var panel: FocusedWindowBorderPanel?
-    private var trackingTimer: Timer?
 
     /// Redraw for the current focus and config. Cheap: one WindowServer query, no AX.
-    func refresh() {
-        guard !isUnitTest else { return }
+    func refresh(level: NSWindow.Level) {
         guard config.focusedWindowBorder,
               let window = globalFocus.windowOrNil,
               window.visualWorkspace?.isVisible == true,
@@ -39,7 +35,7 @@ final class FocusedWindowBorder {
                 cornerRadius: config.borderCornerRadius(appId: window.app.rawAppBundleId),
                 inset: config.focusedWindowBorderInset,
             ),
-            inFocusMode: FocusMode.shared.isActive,
+            level: level,
         )
     }
 
@@ -47,19 +43,8 @@ final class FocusedWindowBorder {
         panel?.orderOut(nil)
     }
 
-    /// While a mouse button is held the focused window may be dragged or resized by the user. AX moved
-    /// notifications arrive a few times a second, so the border follows the WindowServer frame instead.
-    func startTracking() {
-        guard !isUnitTest, config.focusedWindowBorder, trackingTimer == nil else { return }
-        trackingTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { _ in
-            Task.startUnstructured { @MainActor in FocusedWindowBorder.shared.refresh() }
-        }
-    }
-
-    func stopTracking() {
-        trackingTimer?.invalidate()
-        trackingTimer = nil
-        refresh()
+    func setLevel(_ level: NSWindow.Level) {
+        if let panel, panel.level != level { panel.level = level }
     }
 }
 

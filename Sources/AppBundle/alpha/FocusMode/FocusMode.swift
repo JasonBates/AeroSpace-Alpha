@@ -35,7 +35,7 @@ final class FocusMode {
         revision += 1
         restoreFloatingWindow()
         target = nil
-        FocusDimmer.shared.hide()
+        FocusOverlays.shared.hideBackdrop()
     }
 
     func stopForFullscreen() {
@@ -118,17 +118,9 @@ final class FocusMode {
         FocusModeBaseGeometry.destination(for: source, among: available, stayOnMonitor: target?.stayOnMonitor ?? false)
     }
 
-    private var activeFrame: Rect? {
+    var activeFrame: Rect? {
         guard let windowId, let window = Window.get(byId: windowId), let workspace = window.nodeWorkspace else { return nil }
         return frame(for: window, in: workspace)
-    }
-
-    func refreshBackdrop() {
-        if let activeFrame {
-            FocusDimmer.shared.show(around: activeFrame)
-        } else {
-            FocusDimmer.shared.hide()
-        }
     }
 
     func containsFocusedWindow(at point: Point) -> Bool {

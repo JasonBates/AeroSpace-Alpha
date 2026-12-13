@@ -8,9 +8,97 @@ final class FocusPresentationTest: XCTestCase {
     override func setUp() async throws { setUpWorkspacesForTests() }
 
     func testBorderClearsTheDimmerOnlyInFocusMode() {
-        let active = FocusedWindowBorderPanel.overlayLevel(inFocusMode: true)
-        XCTAssertEqual(active.rawValue, FocusDimmer.panelLevel.rawValue + 1)
-        XCTAssertEqual(FocusedWindowBorderPanel.overlayLevel(inFocusMode: false), .floating)
+        let active = FocusOverlays.borderLevel(inFocusMode: true)
+        XCTAssertEqual(active.rawValue, FocusOverlays.backdropLevel.rawValue + 1)
+        XCTAssertEqual(FocusOverlays.borderLevel(inFocusMode: false), .floating)
+    }
+
+    func testLayoutOrdersBackdropBeforeRaisedBorderAndDragOnlyRefreshesBorder() async throws {
+        let workspace = globalFocus.workspace
+        let tile = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        XCTAssertTrue(tile.focusWindow())
+        let mode = FocusMode.shared
+        let started = await mode.start(window: tile, workspace: workspace)
+        XCTAssertTrue(started)
+        defer { mode.stop() }
+        let frame = try XCTUnwrap(mode.activeFrame)
+        let raised = FocusOverlays.borderLevel(inFocusMode: true)
+        var updates: [FocusOverlays.Update] = []
+        let overlays = FocusOverlays { updates.append($0) }
+        overlays.refreshAfterLayout()
+        overlays.refreshBorder()
+        overlays.stopTracking()
+        overlays.refreshAfterLayout()
+        XCTAssertEqual(updates, [
+            .showBackdrop(frame), .refreshBorder(raised),
+            .refreshBorder(raised), .refreshBorder(raised),
+            .showBackdrop(frame), .refreshBorder(raised),
+        ])
+
+        updates.removeAll()
+        mode.stop()
+        overlays.hideBackdrop()
+        overlays.refreshAfterLayout()
+        overlays.refreshAfterLayout()
+        XCTAssertEqual(updates, [.hideBackdrop, .resetBorderLevel(.floating), .refreshBorder(.floating), .refreshBorder(.floating)])
+    }
+
+    func testStoppingBeforeFirstLayoutRestoresBorderLevelWithoutStartingAFade() async {
+        let workspace = globalFocus.workspace
+        let tile = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        XCTAssertTrue(tile.focusWindow())
+        let started = await FocusMode.shared.start(window: tile, workspace: workspace)
+        XCTAssertTrue(started)
+        var updates: [FocusOverlays.Update] = []
+        let overlays = FocusOverlays { updates.append($0) }
+        overlays.refreshBorder()
+        FocusMode.shared.stop()
+        overlays.hideBackdrop()
+        overlays.hideBackdrop()
+        XCTAssertEqual(updates, [.refreshBorder(FocusOverlays.borderLevel(inFocusMode: true)), .resetBorderLevel(.floating)])
+    }
+
+    func testNativeTabReplacementClearsTheStaleCutoutBeforeFocusResyncs() async {
+        let workspace = globalFocus.workspace
+        let frame = Rect(topLeftX: 70, topLeftY: 100, width: 520, height: 450)
+        let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer, rect: frame)
+        XCTAssertTrue(window.focusWindow())
+        let mode = FocusMode.shared
+        let started = await mode.start(window: window, workspace: workspace)
+        XCTAssertTrue(started)
+        defer { mode.stop() }
+        var updates: [FocusOverlays.Update] = []
+        let overlays = FocusOverlays { updates.append($0) }
+        overlays.refreshAfterLayout()
+        updates.removeAll()
+        window.invalidateNativeWindowGeometry()
+        XCTAssertNil(mode.activeFrame)
+        overlays.refreshAfterLayout()
+        XCTAssertEqual(updates, [.hideBackdrop, .refreshBorder(FocusOverlays.borderLevel(inFocusMode: true))])
+        await mode.syncWithFocus()
+        XCTAssertFalse(mode.isActive)
+        overlays.refreshAfterLayout()
+        XCTAssertEqual(updates.last, .refreshBorder(.floating))
+    }
+
+    func testDisablingDuringDragClearsBothLayersAndMouseUpCannotReshowBorder() async {
+        let workspace = globalFocus.workspace
+        let tile = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        XCTAssertTrue(tile.focusWindow())
+        let started = await FocusMode.shared.start(window: tile, workspace: workspace)
+        XCTAssertTrue(started)
+        defer {
+            TrayMenuModel.shared.isEnabled = true
+            FocusMode.shared.stop()
+        }
+        var updates: [FocusOverlays.Update] = []
+        let overlays = FocusOverlays { updates.append($0) }
+        overlays.refreshAfterLayout()
+        updates.removeAll()
+        TrayMenuModel.shared.isEnabled = false
+        overlays.refreshAfterLayout()
+        overlays.stopTracking()
+        XCTAssertEqual(updates, [.hideBackdrop, .resetBorderLevel(.floating), .hideBorder, .hideBorder])
     }
 
     func testBorderFollowsFloatingWindowsAndDragsButWaitsForNewTiles() throws {
