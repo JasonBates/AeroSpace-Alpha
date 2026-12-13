@@ -135,3 +135,18 @@ flag specific identifiers in production files, including direct panel access
 and native input reads in sizing. They cannot catch every indirect dependency.
 When introducing a new entry point, check its callers and update the rules
 if needed.
+
+### Alpha 2.2 integration points
+
+| Change | Owner | What the caller provides |
+|---|---|---|
+| Floating movement | [FloatingMovement](../Sources/AppBundle/alpha/Navigation/FloatingMovement.swift) | A frame, one display snapshot and the movement options. The command checks for stale native reads and applies the result. |
+| Window lifetime | [Platform adapters](../Sources/AppBundle/platform) | MacApp provides observations for native identity. MacWindow supplies the registration context and delegates hiding and revealing. |
+| Display and window recovery | [Recovery](../Sources/AppBundle/alpha/Recovery) | Monitor and window events. Recovery owns the saved placements and decides if a previous placement is still valid. |
+| Tiling | [Layout](../Sources/AppBundle/layout) | The tree traversal visits parents before children. ContainerAllocation divides space, TilingPlan records overrides and LayoutApplication applies frames. |
+| Resize | [MouseManipulation](../Sources/AppBundle/mouse/MouseManipulation.swift) | A validated gesture target and observed frames. Container proportions live in the existing per-node storage and are cleared when the root absorbs a child. |
+| Border lifetime | [FocusedWindowBorder](../Sources/AppBundle/alpha/FocusBorder/FocusedWindowBorder.swift) | FocusOverlays requests a visibility check on close and activation signals. A check cannot select a new focus or reset the backdrop. |
+
+Use the production entry points in the right column when adding a new
+caller. The SwiftLint checks cover specific dependencies in these files.
+The app still compiles as one Swift target.
