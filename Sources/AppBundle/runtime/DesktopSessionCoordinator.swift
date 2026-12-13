@@ -18,6 +18,10 @@ final class DesktopSessionCoordinator {
     private var interactive = false
     private var waiters = OrderedDictionary<UniqueToken, CheckedContinuation<Void, any Error>>()
 
+    // A refresh can yield while a window is temporarily unbound. Only a
+    // synchronous read on the main actor can use this check without racing.
+    var isIdle: Bool { !interactive && active == nil && pending == nil }
+
     func schedule(_ request: Request, _ refresh: @escaping @MainActor () async -> Void) {
         switch request {
             case .event:

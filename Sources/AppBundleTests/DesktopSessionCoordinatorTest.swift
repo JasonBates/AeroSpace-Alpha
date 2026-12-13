@@ -176,6 +176,45 @@ final class DesktopSessionCoordinatorTest: XCTestCase {
         XCTAssertEqual(result, "next")
     }
 
+    func testWorkspaceReportsDoNotStartRefreshes() async throws {
+        setUpWorkspacesForTests()
+        let before = refreshTotals
+        let name = globalFocus.workspace.name
+        for args in [
+            ["list-workspaces", "--all"],
+            ["list-workspaces", "--monitor", "all", "--visible"],
+            ["list-workspaces", "--all", "--count"],
+            ["list-workspaces", "--all", "--json", "--format", "%{workspace} %{workspace-is-focused}"],
+        ] {
+            let command = try XCTUnwrap(parseCommand(args).cmdOrNil as? ListWorkspacesCommand)
+            let io = CmdIoImpl(stdin: .emptyStdin)
+            let code = command.run(.defaultEnv, io)
+            let request = ClientRequest(args: args, stdin: "", windowId: nil, workspace: nil)
+            let result = try await runSocketCommand(command, request, .forceRun)
+            XCTAssertEqual(result.exitCode, code.rawValue)
+            XCTAssertEqual(result.stdout, io.stdout.joined(separator: "\n"))
+            XCTAssertEqual(result.stderr, io.stderr.joined(separator: "\n"))
+            XCTAssertTrue(desktopSessions.isIdle)
+        }
+        XCTAssertEqual(globalFocus.workspace.name, name)
+        XCTAssertEqual(refreshTotals, before)
+    }
+
+    func testWorkspaceReportWaitsForLayoutWithoutCancellingIt() async throws {
+        setUpWorkspacesForTests()
+        let args = ["list-workspaces", "--all"]
+        let command = try XCTUnwrap(parseCommand(args).cmdOrNil)
+        let request = ClientRequest(args: args, stdin: "", windowId: nil, workspace: nil)
+        desktopSessions.schedule(.event) {
+            await Task.yield()
+            XCTAssertFalse(Task.isCancelled)
+            TestWindow.new(id: 1, parent: Workspace.get(byName: "arrived").rootTilingContainer)
+        }
+        let result = try await runSocketCommand(command, request, .forceRun)
+        XCTAssertTrue(result.stdout.split(separator: "\n").contains("arrived"))
+        XCTAssertTrue(desktopSessions.isIdle)
+    }
+
     func testHealthQuerySkipsDesktopSessionsAndCallbackExecution() async throws {
         let before = refreshTotals
         let command = try XCTUnwrap(parseCommand(["debug-windows", "--health"]).cmdOrNil)

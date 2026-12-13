@@ -111,12 +111,28 @@ func runSocketCommand(_ command: any Command, _ request: ClientRequest, _ token:
         windowId: request.windowId.flattenOptional(),
         workspaceName: request.workspace.flattenOptional(),
     )
+    // Bulk workspace reports (including subscription clients) need only
+    // the settled model. Let a running refresh finish instead of cancelling
+    // it and synchronising focus again. If another operation takes over,
+    // fall back to the normal queue rather than waiting for an idle gap.
+    let listing = command as? ListWorkspacesCommand
+    let bulk = listing?.args.filteringFlags.onMonitors == [.all]
+    if bulk, let active = desktopSessions.active {
+        await active.value
+        try Task.checkCancellation()
+    }
     let result: CmdResult
     // Local diagnostics do not mutate the desktop. Even Shell.run would refresh the
     // model and invoke focus callbacks, perturbing the measurement.
     if let debug = command as? DebugWindowsCommand, debug.args.health || debug.args.trace != nil {
         let io = CmdIoImpl(stdin: .init(request.stdin))
         let code = await debug.run(env, io)
+        result = CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))
+    } else if let listing, bulk, desktopSessions.isIdle {
+        try Task.checkCancellation()
+        if case .requiresEnabled = token, !TrayMenuModel.shared.isEnabled { throw CancellationError() }
+        let io = CmdIoImpl(stdin: .init(request.stdin))
+        let code = listing.run(env, io)
         result = CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))
     } else {
         result = try await runLightSession(.socketServer(command.args), token) {
