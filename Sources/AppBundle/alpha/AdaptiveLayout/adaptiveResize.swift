@@ -1,6 +1,7 @@
 import Common
 import Foundation
 
+// periphery:ignore - synthesized equality detects changed containers and reordered children during a drag
 struct AdaptiveTopologyItem: Equatable {
     let node: ObjectIdentifier
     let orientation: Int
