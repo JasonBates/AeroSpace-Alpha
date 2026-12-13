@@ -15,6 +15,31 @@ struct TreeNodeTest {
         #expect(window.parent == nil)
     }
 
+    @Test func testRebindPreservesBindingDataAndMostRecentChild() throws {
+        let parent = Workspace.get(byName: name).rootTilingContainer
+        let first = TestWindow.new(id: 1, parent: parent, adaptiveWeight: 3)
+        let second = TestWindow.new(id: 2, parent: parent)
+        let prior = try #require(first.bind(to: parent, adaptiveWeight: 1, index: INDEX_BIND_LAST))
+        #expect(prior.parent === parent)
+        #expect(prior.index == 0)
+        #expect(prior.adaptiveWeight == 3)
+        #expect(parent.children == [second, first])
+        #expect(parent.mostRecentChild === first)
+        #expect(first.unboundStacktrace == nil)
+    }
+
+    @Test func testDetachRetainsDiagnosticUntilNextBinding() throws {
+        let parent = Workspace.get(byName: name).rootTilingContainer
+        let window = TestWindow.new(id: 1, parent: parent)
+        window.unbindFromParent()
+        #expect(try #require(window.unboundStacktrace).isEmpty == false)
+        window.bind(to: parent, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        #expect(window.unboundStacktrace == nil)
+        window.bind(to: NilTreeNode.instance, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        #expect(window.parent == nil)
+        #expect(try #require(window.unboundStacktrace).isEmpty == false)
+    }
+
     @Test func testIsEffectivelyEmpty() {
         let workspace = Workspace.get(byName: name)
 

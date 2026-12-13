@@ -83,11 +83,11 @@ open class TreeNode: Equatable, AeroAny {
             die("Binding is possible only to alive TilingContainers")
         }
 
-        let result = unbindIfBound()
-
-        if newParent === NilTreeNode.instance {
-            return result
-        }
+        // A synchronous rebind clears the diagnostic before returning. Only
+        // symbolicate the stack when the node will actually remain detached.
+        let detaching = newParent === NilTreeNode.instance
+        let result = unbindIfBound(recordStacktrace: detaching)
+        if detaching { return result }
         let relation = getChildParentRelation(child: self, parent: newParent) // Side effect: verify relation
         if adaptiveWeight == WEIGHT_AUTO {
             switch relation {
@@ -114,13 +114,13 @@ open class TreeNode: Equatable, AeroAny {
         return result
     }
 
-    private func unbindIfBound() -> BindingData? {
+    private func unbindIfBound(recordStacktrace: Bool) -> BindingData? {
         guard let _parent else { return nil }
 
         let index = _parent._children.remove(element: self) ?? dieT("Can't find child in its parent")
         check(_parent._mruChildren.remove(self))
         self._parent = nil
-        unboundStacktrace = getStringStacktrace()
+        if recordStacktrace { unboundStacktrace = getStringStacktrace() }
 
         return BindingData(parent: _parent, adaptiveWeight: adaptiveWeight, index: index)
     }
@@ -143,7 +143,7 @@ open class TreeNode: Equatable, AeroAny {
 
     @discardableResult
     func unbindFromParent() -> BindingData {
-        unbindIfBound() ?? dieT("\(self) is already unbound. The stacktrace where it was unbound:\n\(unboundStacktrace.prettyDescription)")
+        unbindIfBound(recordStacktrace: true) ?? dieT("\(self) is already unbound. The stacktrace where it was unbound:\n\(unboundStacktrace.prettyDescription)")
     }
 
     nonisolated public static func == (lhs: TreeNode, rhs: TreeNode) -> Bool {
