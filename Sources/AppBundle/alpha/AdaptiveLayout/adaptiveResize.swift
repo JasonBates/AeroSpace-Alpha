@@ -1,22 +1,11 @@
 import Common
 import Foundation
 
-struct AdaptiveTopologyItem {
+struct AdaptiveTopologyItem: Equatable {
     let node: ObjectIdentifier
     let orientation: Int
     let layout: String
     let children: [ObjectIdentifier]
-
-    func matches(_ other: AdaptiveTopologyItem) -> Bool {
-        node == other.node &&
-            orientation == other.orientation &&
-            layout == other.layout &&
-            children == other.children
-    }
-}
-
-func adaptiveTopologyMatches(_ lhs: [AdaptiveTopologyItem], _ rhs: [AdaptiveTopologyItem]) -> Bool {
-    lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.matches($1) }
 }
 
 struct AdaptiveWeightSnapshot {
@@ -509,7 +498,7 @@ func resizeAdaptiveHorizontally(
             (ObjectIdentifier($0.0), $0.1)
         })
         guard let targetRect = adaptiveRelativeHorizontalRect(
-            of: node,
+            of: ObjectIdentifier(node),
             in: workspace.rootTilingContainer,
             width: plan.workspaceWidth,
             configuredHorizontalGap: configuredGap,
@@ -602,13 +591,13 @@ func resizeAdaptiveHorizontally(
 
 @MainActor
 func adaptiveRelativeHorizontalRect(
-    of target: TreeNode,
+    of target: ObjectIdentifier,
     in root: TilingContainer,
     width: CGFloat,
     configuredHorizontalGap: CGFloat,
     horizontalWeightOverrides: [ObjectIdentifier: CGFloat] = [:],
 ) -> Rect? {
-    if target === root {
+    if target == ObjectIdentifier(root) {
         return Rect(topLeftX: 0, topLeftY: 0, width: width, height: 0)
     }
 
@@ -651,7 +640,7 @@ func adaptiveRelativeHorizontalRect(
                     childX = x + padding.left
                     childWidth = width - padding.left - padding.right
             }
-            if child === target {
+            if ObjectIdentifier(child) == target {
                 return Rect(topLeftX: childX, topLeftY: 0, width: childWidth, height: 0)
             }
             if let child = child as? TilingContainer,

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Common
 
 struct ResizeCommand: Command {
@@ -8,141 +8,25 @@ struct ResizeCommand: Command {
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
 
-        if let window = target.windowOrNil,
-           args.dimension.val == .height,
-           let workspace = window.nodeWorkspace,
-           let frame = FocusMode.shared.frame(for: window, in: workspace)
-        {
-            let geometry = FocusMode.shared.baseGeometry(for: workspace)
-            let requestedHeight = requestedSize(frame.height)
-            window.focusModeHeightAdjustment = geometry.clampedHeight(requestedHeight) - geometry.frame.height
-            return .succ
+        let amount: ResizeAmount = switch args.units.val {
+            case .set(let unit): .absolute(CGFloat(unit))
+            case .add(let unit): .change(CGFloat(unit))
+            case .subtract(let unit): .change(-CGFloat(unit))
         }
-
-        if let window = target.windowOrNil,
-           args.dimension.val == .smart || args.dimension.val == .width,
-           let workspace = window.nodeWorkspace
-        {
-            let isInFocusMode = FocusMode.shared.frame(for: window, in: workspace) != nil
-            let focusGeometry = isInFocusMode ? FocusMode.shared.baseGeometry(for: workspace) : nil
-            let monitor = focusGeometry?.monitor ?? workspace.workspaceMonitorInfo
-            let rect = monitor.visibleRectPaddedByOuterGaps
-            if let baseWidth = focusGeometry?.frame.width ?? WorkspaceSizing(workspace).baseWidth(for: window) {
-                let currentWidth = window.singleWindowWidth(base: baseWidth, available: rect.width)
-                let requestedWidth = requestedSize(currentWidth)
-                let newWidth = window.clampedSingleWindowWidth(requestedWidth, available: rect.width)
-                window.singleWindowWidthAdjustment = newWidth - baseWidth
-                return .succ
+        let request = ResizeRequest(dimension: args.dimension.val, amount: amount, independent: args.independent)
+        if let window = target.windowOrNil {
+            switch request.apply(to: window) {
+                case .resized: return .succ
+                case .rejected: return .fail
+                case .floating: return await resizeFloating(window, target.workspace, request, io)
+                case .noTarget: break
             }
         }
-
-        if let window = target.windowOrNil, window.isFloating {
-            return await resizeFloating(window, target.workspace, io)
-        }
-
-        let candidates = target.windowOrNil?.parentsWithSelf
-            .filter { ($0.parent as? TilingContainer)?.layout == .tiles }
-            .filter {
-                guard let parent = $0.parent as? TilingContainer else { return false }
-                return switch parent.lifeStatus {
-                    case .alive: true
-                    case .mustBeFlattened, .deadOrInvisible: false
-                }
-            }
-            ?? []
-
-        let orientation: Orientation?
-        let parent: TilingContainer?
-        let node: TreeNode?
-        switch args.dimension.val {
-            case .width:
-                orientation = .h
-                node = candidates.first(where: { ($0.parent as? TilingContainer)?.orientation == orientation })
-                parent = node?.parent as? TilingContainer
-            case .height:
-                orientation = .v
-                node = candidates.first(where: { ($0.parent as? TilingContainer)?.orientation == orientation })
-                parent = node?.parent as? TilingContainer
-            case .smart:
-                node = candidates.first
-                parent = node?.parent as? TilingContainer
-                orientation = parent?.orientation
-            case .smartOpposite:
-                orientation = (candidates.first?.parent as? TilingContainer)?.orientation.opposite
-                node = candidates.first(where: { ($0.parent as? TilingContainer)?.orientation == orientation })
-                parent = node?.parent as? TilingContainer
-        }
-        guard let parent else { return .fail(io.err("The window isn't inside a tiles container that can be resized")) }
-        guard let orientation else { return .fail }
-        guard let node else { return .fail }
-
-        if orientation == .v, let workspace = node.nodeWorkspace {
-            guard let currentHeight = tiledPhysicalHeight(
-                node: node,
-                parent: parent,
-                workspace: workspace,
-            ) else { return .fail }
-            return resizeTiledVertically(
-                node: node,
-                parent: parent,
-                requestedPhysicalHeight: requestedSize(currentHeight),
-                workspace: workspace,
-            ) == nil ? .fail : .succ
-        }
-
-        if orientation == .h,
-           let workspace = node.nodeWorkspace,
-           target.windowOrNil.flatMap({ FocusMode.shared.frame(for: $0, in: workspace) }) == nil,
-           WorkspaceSizing(workspace).resizeColumn(node, in: parent, independent: args.independent, requested: requestedSize)
-        {
-            return .succ
-        }
-
-        let visibleChildren = tiledParticipatingChildren(parent)
-        if visibleChildren.count != parent.children.count,
-           let index = visibleChildren.firstIndex(where: { $0 === node }),
-           let dimension = parent.lastAppliedLayoutPhysicalRect?.getDimension(orientation)
-        {
-            var weights = parent.projectedWeights(children: visibleChildren, dimension: dimension)
-            let diff: CGFloat = switch args.units.val {
-                case .set(let unit): CGFloat(unit) - weights[index]
-                case .add(let unit): CGFloat(unit)
-                case .subtract(let unit): -CGFloat(unit)
-            }
-            guard let siblingDiff = diff.div(visibleChildren.count - 1) else { return .fail }
-            for childIndex in weights.indices { weights[childIndex] += childIndex == index ? diff : -siblingDiff }
-            parent.setResizeWeights(children: visibleChildren, weights: weights)
-            return .succ
-        }
-
-        let diff: CGFloat = switch args.units.val {
-            case .set(let unit): CGFloat(unit) - node.getWeight(orientation)
-            case .add(let unit): CGFloat(unit)
-            case .subtract(let unit): -CGFloat(unit)
-        }
-
-        let inhabitedSiblings = parent.inhabitedChildren.filter { $0 != node }
-        guard let childDiff = diff.div(inhabitedSiblings.count) else { return .fail }
-        for sibling in inhabitedSiblings {
-            sibling.setWeight(parent.orientation, sibling.getWeight(parent.orientation) - childDiff)
-        }
-
-        node.setWeight(orientation, node.getWeight(orientation) + diff)
-        return .succ
+        return .fail(io.err("The window isn't inside a tiles container that can be resized"))
     }
 
-    private func requestedSize(_ current: CGFloat) -> CGFloat {
-        switch args.units.val {
-            case .set(let unit): CGFloat(unit)
-            case .add(let unit): current + CGFloat(unit)
-            case .subtract(let unit): current - CGFloat(unit)
-        }
-    }
-
-    /// Floating windows are resized around their centre and kept inside the monitor.
-    /// `smart` sets or changes the longer side and `smart-opposite` the shorter one, keeping the aspect ratio.
     @MainActor
-    private func resizeFloating(_ window: Window, _ workspace: Workspace, _ io: CmdIo) async -> BinaryExitCode {
+    private func resizeFloating(_ window: Window, _ workspace: Workspace, _ request: ResizeRequest, _ io: CmdIo) async -> BinaryExitCode {
         let generation = window.nativeGeometryGeneration
         let parent = window.parent
         guard let rect = try? await window.getAxRect(.nonCancellable), rect.width > 0, rect.height > 0 else {
@@ -151,41 +35,9 @@ struct ResizeCommand: Command {
         guard window.nativeGeometryGeneration == generation, window.lifeStatus == .alive,
               window.isFloating, window.parent === parent, window.nodeWorkspace === workspace
         else { return .fail(io.err("The window changed while reading its frame")) }
-        let isWidthLonger = rect.width >= rect.height
-        let axisIsWidth: Bool = switch args.dimension.val {
-            case .width: true
-            case .height: false
-            case .smart: isWidthLonger
-            case .smartOpposite: !isWidthLonger
-        }
-        let keepAspectRatio = args.dimension.val == .smart || args.dimension.val == .smartOpposite
-        let current = axisIsWidth ? rect.width : rect.height
-        let requested: CGFloat = switch args.units.val {
-            case .set(let unit): CGFloat(unit)
-            case .add(let unit): current + CGFloat(unit)
-            case .subtract(let unit): current - CGFloat(unit)
-        }
-        let newValue = max(requested, minFloatingWindowSide)
-        var size = rect.size
-        if keepAspectRatio {
-            let minimumScale = minFloatingWindowSide / min(rect.width, rect.height)
-            let scale = max(minimumScale, newValue / current)
-            size = CGSize(width: rect.width * scale, height: rect.height * scale)
-        } else if axisIsWidth {
-            size.width = newValue
-        } else {
-            size.height = newValue
-        }
-        let bounds = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-        if keepAspectRatio && (size.width > bounds.width || size.height > bounds.height) {
-            let fit = min(bounds.width / size.width, bounds.height / size.height)
-            size = CGSize(width: size.width * fit, height: size.height * fit)
-        }
-        let frame = floatingFrame(center: rect.center, size: size, within: bounds)
+        let frame = request.floatingBounds(rect, within: workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps)
         // A window on a hidden workspace is parked in a screen corner. Change only its size so it stays hidden
         window.setAxFrame(workspace.isVisible ? frame.topLeftCorner : nil, frame.size, reason: .resize)
         return .succ
     }
 }
-
-private let minFloatingWindowSide: CGFloat = 100

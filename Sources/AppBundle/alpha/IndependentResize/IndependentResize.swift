@@ -1,24 +1,6 @@
 import Common
 import Foundation
 
-/// `resize --independent` widens or narrows one column and leaves its siblings alone, so the layout
-/// as a whole ends up wider or narrower than `adaptiveWorkspaceRect` makes it. The difference is kept
-/// here. It belongs to the column count it was made for: a layout with more or fewer columns starts
-/// from its normal width again.
-struct AdaptiveWidthAdjustment: Equatable {
-    let columns: Int
-    let delta: CGFloat
-}
-
-extension Workspace {
-    /// The width of `adaptiveWorkspaceRect`, changed by this workspace's `adaptiveWidthAdjustment`
-    @MainActor
-    func adaptiveAdjustedNormalWidth(normalWidth: CGFloat, availableWidth: CGFloat, footprint: TilingFootprint) -> CGFloat {
-        guard let adjustment = adaptiveWidthAdjustment, adjustment.columns == footprint.columns else { return normalWidth }
-        return min(availableWidth, max(min(1, availableWidth), normalWidth + adjustment.delta))
-    }
-}
-
 /// Only root columns can change the width of the whole layout. Nested rows share their
 /// width with other rows, so they use the normal redistribution instead.
 @MainActor
@@ -93,5 +75,23 @@ struct IndependentColumn {
             delta: newWidth - normal.width,
         )
         return true
+    }
+}
+
+extension WorkspaceSizing {
+    /// Returning false lets the command fall through to ordinary tile resizing. At the screen
+    /// edge an independent resize first falls back to the usual adaptive redistribution.
+    func resizeColumn(_ node: TreeNode, in parent: TilingContainer, independent: Bool, requested: (CGFloat) -> CGFloat) -> Bool {
+        guard adaptiveLayoutEnabled else { return false }
+        let column = independent ? IndependentColumn(node: node, parent: parent, sizing: self) : nil
+        guard let current = column?.physicalWidth ?? adaptiveCurrentPhysicalWidth(of: node, in: parent, workspace: workspace) else { return false }
+        let width = requested(current)
+        if column?.resize(to: width) == true { return true }
+        return resizeAdaptiveHorizontally(
+            node: node,
+            parent: parent,
+            requestedPhysicalWidth: width,
+            workspace: workspace,
+        ) != nil
     }
 }

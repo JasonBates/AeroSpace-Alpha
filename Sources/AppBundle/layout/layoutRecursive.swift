@@ -3,12 +3,12 @@ import Common
 
 extension Workspace {
     @MainActor
-    func planTiling() -> TilingPlan? {
+    func planTiling(anchor: WorkspaceResizeAnchor? = nil, excluding draggedWindow: OpaqueWindowId? = nil) -> TilingPlan? {
         guard !isEffectivelyEmpty else { return nil }
         let context = WorkspaceSizing(self)
-        let (bounds, widthAdjustment) = context.workspaceFrame()
+        let (bounds, widthAdjustment) = context.workspaceFrame(anchor: anchor)
         let region = LayoutRegion.workspace(bounds)
-        var plan = TilingPlan(region: region, widthAdjustment: widthAdjustment)
+        var plan = TilingPlan(region: region, widthAdjustment: widthAdjustment, draggedWindow: draggedWindow)
         rootTilingContainer.planLayout(in: region, context: context, plan: &plan)
         return plan
     }
@@ -19,6 +19,7 @@ extension Workspace {
 struct TilingPlan {
     let region: LayoutRegion
     let widthAdjustment: AdaptiveWidthAdjustment?
+    let draggedWindow: OpaqueWindowId?
     var containers: [ContainerLayout] = []
     var windows: [PlannedTile] = []
 }
@@ -76,7 +77,7 @@ extension TilingContainer {
         for (child, childRegion) in zip(children, regions) {
             if let container = child as? TilingContainer {
                 container.planLayout(in: childRegion, context: context, plan: &plan)
-            } else if let window = child as? Window, window.canApplyLayout {
+            } else if let window = child as? Window, window.windowId != plan.draggedWindow {
                 let fullscreen = window.isFullscreen && window === context.workspace.rootTilingContainer.mostRecentNonEmptyWindowRecursive
                 plan.windows.append(PlannedTile(
                     window: window,
@@ -152,10 +153,6 @@ extension TilingContainer {
 }
 
 extension Window {
-    @MainActor var canApplyLayout: Bool {
-        lifeStatus == .alive && !isAwaitingOnWindowDetected && windowId != currentlyManipulatedWithMouseWindowId
-    }
-
     @MainActor
     func fullscreenFrame(in workspace: Workspace) -> Rect {
         noOuterGapsInFullscreen
