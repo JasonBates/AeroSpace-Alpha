@@ -443,11 +443,13 @@ With these, a rule can open a window floating, sized and centred:
     run = ['layout floating', 'resize smart 1600', 'center']
 ```
 
-## Alpha v1.4 candidate
+## Alpha 2.2
 
-The [v1.4 notes](releases/1.4.md) cover the changes since the published
-[v1.3](releases/1.3.md). This candidate includes upstream
-[v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta).
+The [2.2 release notes](releases/2.2.md) cover the upgrade from
+[1.3](releases/1.3.md). Alpha 2.2 includes upstream changes through
+[`a35cf196`](https://github.com/nikitabobko/AeroSpace/commit/a35cf196).
+The [1.4 development notes](releases/1.4.md) describe the earlier
+changes to window identity and layout restoration.
 
 Use the logical `window-id` for commands in a running session. Saved layouts
 match windows across restarts by macOS window ID and process identity. The

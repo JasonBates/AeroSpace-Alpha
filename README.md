@@ -162,16 +162,14 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
-The latest published release is [v1.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v1.3). It restores the layout across a restart and fixes minimizing and restoring windows on several monitors.
-
-The [v1.4 release candidate](docs/releases/1.4.md) improves recovery from slow apps, rapid native tab changes and display changes. It also remembers manual width adjustments for lone tiles.
+[AeroSpace Alpha 2.2](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.2) makes everyday shortcuts faster, brings windows from other displays into Focus Mode and remembers more of your layout after a restart. [Read the release notes](docs/releases/2.2.md).
 
 Release notes for published builds include [1.3](docs/releases/1.3.md), [1.2](docs/releases/1.2.md), [1.1](docs/releases/1.1.md), [1.0](docs/releases/1.0.md), [0.8](docs/releases/0.8.md). The [build notes](docs/personal-build.md) say how to build `main` yourself.
 
 ## Things to know
 
 - **Releases are not on a schedule.** A new one appears when there is something worth shipping. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
-- **It tracks upstream.** The v1.4 candidate includes upstream [v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) through [`381b3e2b`](https://github.com/nikitabobko/AeroSpace/commit/381b3e2b). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
+- **It tracks upstream.** Alpha 2.2 includes upstream [v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) and subsequent changes through [`a35cf196`](https://github.com/nikitabobko/AeroSpace/commit/a35cf196). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
 - **#2179 uses a private macOS API.** Upstream has chosen not to ship private APIs. Alpha calls two undocumented SkyLight functions to fix cross-monitor focus. If the symbols are missing, Alpha falls back to stock focus behaviour for the session. If a call fails, it falls back for that request only, and switches the private path off after three failures in a row; restarting AeroSpace retries it.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
 - **Building:** releases are produced by the `release-alpha` GitHub workflow, which signs, notarizes and publishes a zip for a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).
