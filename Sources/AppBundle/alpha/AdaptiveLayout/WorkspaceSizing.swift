@@ -1,6 +1,30 @@
 import Common
 import Foundation
 
+/// The opposite edge of a resized column remains stationary while the workspace changes width.
+struct WorkspaceResizeAnchor {
+    let target: ObjectIdentifier
+    let position: AdaptiveHorizontalResizeAnchor
+}
+
+/// `resize --independent` widens or narrows one column and leaves its siblings alone, so the layout
+/// as a whole ends up wider or narrower than `adaptiveWorkspaceRect` makes it. The difference is kept
+/// here. It belongs to the column count it was made for: a layout with more or fewer columns starts
+/// from its normal width again.
+struct AdaptiveWidthAdjustment: Equatable {
+    let columns: Int
+    let delta: CGFloat
+}
+
+extension Workspace {
+    /// The width of `adaptiveWorkspaceRect`, changed by this workspace's `adaptiveWidthAdjustment`
+    @MainActor
+    func adaptiveAdjustedNormalWidth(normalWidth: CGFloat, availableWidth: CGFloat, footprint: TilingFootprint) -> CGFloat {
+        guard let adjustment = adaptiveWidthAdjustment, adjustment.columns == footprint.columns else { return normalWidth }
+        return min(availableWidth, max(min(1, availableWidth), normalWidth + adjustment.delta))
+    }
+}
+
 /// Resolve monitor-dependent sizing once for a synchronous layout or resize operation.
 /// The same configured base width is used for a single tile and for its resize offset.
 @MainActor
@@ -36,7 +60,7 @@ struct WorkspaceSizing {
         return configuredWidth
     }
 
-    func workspaceFrame() -> (bounds: Rect, adjustment: AdaptiveWidthAdjustment?) {
+    func workspaceFrame(anchor: WorkspaceResizeAnchor? = nil) -> (bounds: Rect, adjustment: AdaptiveWidthAdjustment?) {
         let root = workspace.rootTilingContainer
         let adjustment = workspace.adaptiveWidthAdjustment
         guard adaptiveLayoutEnabled else {
@@ -69,7 +93,17 @@ struct WorkspaceSizing {
             }
             bounds = centered(width: width, in: base)
         }
-        return (adaptiveMouseAnchoredWorkspaceRect(workspace: workspace, centered: bounds, available: available), retained)
+        if let anchor, let relative = adaptiveRelativeHorizontalRect(
+            of: anchor.target,
+            in: root,
+            width: bounds.width,
+            configuredHorizontalGap: CGFloat(resolvedGaps.inner.horizontal),
+        ) {
+            let fixed = anchor.position
+            let x = fixed.fixedTargetEdge - (fixed.edge == .maxX ? relative.maxX : relative.minX)
+            bounds.topLeftX = x.coerce(in: available.minX ... max(available.minX, available.maxX - bounds.width))
+        }
+        return (bounds, retained)
     }
 
     private func centered(width: CGFloat, in frame: Rect) -> Rect {
@@ -103,22 +137,6 @@ struct WorkspaceSizing {
             gapInsets: children.indices.map { tileInset(index: $0, count: children.count, gap: gap) },
             total: width,
         )
-    }
-
-    /// Returning false lets the command fall through to ordinary tile resizing. At the screen
-    /// edge an independent resize first falls back to the usual adaptive redistribution.
-    func resizeColumn(_ node: TreeNode, in parent: TilingContainer, independent: Bool, requested: (CGFloat) -> CGFloat) -> Bool {
-        guard adaptiveLayoutEnabled else { return false }
-        let column = independent ? IndependentColumn(node: node, parent: parent, sizing: self) : nil
-        guard let current = column?.physicalWidth ?? adaptiveCurrentPhysicalWidth(of: node, in: parent, workspace: workspace) else { return false }
-        let width = requested(current)
-        if column?.resize(to: width) == true { return true }
-        return resizeAdaptiveHorizontally(
-            node: node,
-            parent: parent,
-            requestedPhysicalWidth: width,
-            workspace: workspace,
-        ) != nil
     }
 }
 

@@ -6,7 +6,7 @@ import Common
 extension Workspace {
     func layoutWorkspace() async throws {
         try checkCancellation(.cancellable)
-        guard let plan = planTiling() else {
+        guard let plan = planTiling(anchor: currentResizeAnchor(for: self), excluding: currentlyManipulatedWithMouseWindowId) else {
             adaptiveWidthAdjustment = nil
             return
         }
@@ -90,6 +90,10 @@ extension PlannedTile {
 
 @MainActor
 extension Window {
+    fileprivate var canApplyLayout: Bool {
+        lifeStatus == .alive && !isAwaitingOnWindowDetected && windowId != currentlyManipulatedWithMouseWindowId
+    }
+
     fileprivate func apply(_ placement: FloatingPlacement, observed: Rect?, bounds: Rect) {
         switch placement {
             case .unchanged: break
