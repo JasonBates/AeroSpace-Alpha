@@ -4,7 +4,7 @@ import Common
 final class MacWindow: Window {
     let macApp: MacApp
     var platform: MacWindowOperations { MacWindowOperations(app: macApp, windowId: windowId) }
-    private var prevUnhiddenProportionalPositionInsideWorkspaceRect: Point?
+    private let parking = WindowCornerParking()
 
     @MainActor private init(
         _ id: OpaqueWindowId,
@@ -25,61 +25,19 @@ final class MacWindow: Window {
     @discardableResult
     static func getOrRegister(windowId: OpaqueWindowId, macApp: MacApp) async throws -> MacWindow? {
         if let existing = allWindowsMap[windowId] { return existing }
-        let bundleId = macApp.rawAppBundleId ?? ""
-        let launchToken = launchPlacement.candidateToken(bundleId: bundleId)
-        let nativeIdBeforeReads = macApp.nativeWindowId(of: windowId)
-        let platform = MacWindowOperations(app: macApp, windowId: windowId)
-        let rect = try await platform.getAxRect(.cancellable)
-        let fallbackWorkspace = isStartup
-            ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-            : globalFocus.workspace
-        let windowLevel = try await macApp.getWindowLevel(windowId, .cancellable)
-        // Returning before the synchronous section below also leaves the launch request unclaimed
-        guard case .succ(let reads) = try await readForInitialWindowRegistration(
-            hasLaunchRequest: launchToken != nil,
-            windowType: { try await macApp.getAxUiElementWindowType(windowId, windowLevel, .cancellable) },
-            isMinimized: { try await platform.isMacosNativeMinimized(.cancellable) },
-            isFullscreen: { try await platform.isMacosNativeFullscreen(.cancellable) },
-        ) else {
+        guard let registration = try await InitialWindowRegistration(windowId: windowId, macApp: macApp) else {
             scheduleEnumerationRetry(.window(windowId))
             return allWindowsMap[windowId]
         }
-        let (windowType, minimized, fullscreen) = (reads.windowType, reads.isMinimized, reads.isFullscreen)
 
-        // Final claim, workspace resolution and tree insertion are one synchronous section.
-        // Every AX read above can suspend, expire the token or reconcile a native tab.
+        // Claim, workspace resolution and tree insertion must remain synchronous.
         try checkCancellation(.cancellable)
-        if let existing = allWindowsMap[windowId] {
-            return existing
-        }
-        guard isInitialWindowRegistrationCurrent(nativeIdBeforeReads: nativeIdBeforeReads, nativeIdAfterReads: macApp.nativeWindowId(of: windowId)) else {
+        if let existing = allWindowsMap[windowId] { return existing }
+        guard let data = registration.claimBinding() else {
             scheduleEnumerationRetry(.window(windowId))
             return nil
         }
-        let snapshot = macApp.launchPlacementSnapshot
-        let observation = launchWindowProcessIdentity(macApp.nsApp).map { identity in
-            LaunchWindowObservation(
-                process: identity,
-                windowId: windowId,
-                windowType: windowType,
-                isAliveAndComplete: !macApp.isGone && snapshot?.incomplete == false && snapshot?.windows[windowId] == .alive,
-                nativeMappingIsStable: nativeIdBeforeReads != nil && nativeIdBeforeReads == macApp.nativeWindowId(of: windowId),
-                isHidden: macApp.nsApp.isHidden,
-                isMinimized: minimized,
-                isFullscreen: fullscreen,
-                isRegistered: false,
-                restoresClosedWindow: isClosedWindowCached(windowId),
-            )
-        }
-        let data = initialWindowBindingData(
-            windowType: windowType,
-            fallbackWorkspace: fallbackWorkspace,
-            placement: launchPlacement,
-            bundleId: bundleId,
-            token: launchToken,
-            observation: observation,
-        )
-        let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
+        let window = MacWindow(windowId, macApp, lastFloatingSize: registration.floatingSize, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         window.isAwaitingOnWindowDetected = true
         allWindowsMap[windowId] = window
         defer { window.isAwaitingOnWindowDetected = false }
@@ -204,88 +162,17 @@ final class MacWindow: Window {
         platform.close()
     }
 
-    // todo it's part of the window layout and should be moved to layoutRecursive.swift
-    /// `monitor` is the monitor whose corner the window is parked in. Defaults to the window's own monitor
     @MainActor
     func hideInCorner(_ corner: OptimalHideCorner, on monitor: MonitorInfo? = nil) async throws {
-        guard let workspace = nodeWorkspace, let nodeMonitorInfo = monitor ?? nodeMonitorInfo else { return }
-        let generation = nativeGeometryGeneration
-        func stillHidden() -> Bool {
-            lifeStatus == .alive && generation == nativeGeometryGeneration &&
-                nodeWorkspace === workspace && workspace.nodeMonitorInfo != nil && !workspace.isVisible
-        }
-        // Read before changing the hidden flag. A newer session may show or move this window during either read.
-        let size = corner == .bottomLeftCorner ? try await getAxSize(.cancellable) : nil
-        guard stillHidden() else { return }
-        // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
-        if !isHiddenInCorner {
-            guard let windowRect = try await getAxRect(.cancellable), stillHidden() else { return }
-            noAwait {
-                // Check for isHiddenInCorner for the second time because of the suspension point above
-                if isHiddenInCorner { return }
-                let topLeftCorner = windowRect.topLeftCorner
-                let monitorRect = windowRect.center.monitorApproximation.rect // Similar to layoutFloatingWindow. Non idempotent
-                let absolutePoint = topLeftCorner - monitorRect.topLeftCorner
-                prevUnhiddenProportionalPositionInsideWorkspaceRect =
-                    Point(x: absolutePoint.x / monitorRect.width, y: absolutePoint.y / monitorRect.height)
-                if isFloating {
-                    lastFloatingSize = windowRect.size
-                }
-            }
-        }
-        let p: Point
-        switch corner {
-            case .bottomLeftCorner:
-                guard let s = size else { fallthrough }
-                // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
-                // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
-                let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: -1)
-                p = nodeMonitorInfo.visibleRect.bottomLeftCorner + onePixelOffset + Point(x: -s.width, y: 0)
-            case .bottomRightCorner:
-                // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
-                // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
-                let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: 1)
-                p = nodeMonitorInfo.visibleRect.bottomRightCorner - onePixelOffset
-        }
-        // The window is being moved away from whatever layoutRecursive last applied to it, so that record is now
-        // stale. Without invalidating it, layoutRecursive's redundant-write skip would wrongly think the window
-        // is still at its correct tiled position on the next relayout (since the computed target rect is
-        // unchanged) and skip re-applying it, leaving tiling windows stuck hidden in the corner.
-        lastAppliedLayoutPhysicalRect = nil
-        setAxFrame(p, nil, reason: .hide)
+        try await parking.hide(self, in: corner, on: monitor, appId: macApp.appId)
     }
 
     @MainActor
     func unhideFromCorner() {
-        guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
-        guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
-        guard let parent else { return }
-
-        switch getChildParentRelation(child: self, parent: parent) {
-            // Just a small optimization to avoid unnecessary AX calls for non floating windows
-            // Tiling windows should be unhidden with layoutRecursive anyway
-            case .floatingWindow:
-                let workspaceRect = nodeWorkspace.workspaceMonitorInfo.rect
-                var newX = workspaceRect.topLeftX + workspaceRect.width * prevUnhiddenProportionalPositionInsideWorkspaceRect.x
-                var newY = workspaceRect.topLeftY + workspaceRect.height * prevUnhiddenProportionalPositionInsideWorkspaceRect.y
-                // todo we probably should replace lastFloatingSize with proper floating window sizing
-                // https://github.com/nikitabobko/AeroSpace/issues/1519
-                let windowWidth = lastFloatingSize?.width ?? 0
-                let windowHeight = lastFloatingSize?.height ?? 0
-                newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
-                newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
-
-                setAxFrame(Point(x: newX, y: newY), nil, reason: .reveal)
-            case .macosNativeFullscreenWindow, .macosNativeHiddenAppWindow, .macosNativeMinimizedWindow,
-                 .macosPopupWindow, .tiling, .rootTilingContainer, .shimContainerRelation: break
-        }
-
-        self.prevUnhiddenProportionalPositionInsideWorkspaceRect = nil
+        parking.reveal(self)
     }
 
-    override var isHiddenInCorner: Bool {
-        prevUnhiddenProportionalPositionInsideWorkspaceRect != nil
-    }
+    override var isHiddenInCorner: Bool { parking.isHidden }
 
     override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? {
         try await platform.getAxSize(cm)
@@ -303,36 +190,6 @@ final class MacWindow: Window {
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         try await platform.getAxRect(cm)
     }
-}
-
-struct InitialWindowRegistrationReads: Equatable {
-    let windowType: AxUiElementWindowType
-    /// Read only when a launch request is pending: the launched window is placed only if it is neither
-    let isMinimized: Bool?
-    let isFullscreen: Bool?
-}
-
-/// The AX reads a new window is filed by, in order, stopping at the first timeout. A timed out read would file
-/// the window for good on a guess: a normal window floated as a dialog (upstream 2a0035f5), or a launched window
-/// left off its launch workspace. On `.timeout` the window is registered on a later refresh, once the app answers
-@MainActor
-func readForInitialWindowRegistration(
-    hasLaunchRequest: Bool,
-    windowType: () async throws -> ResOrTimeout<AxUiElementWindowType>,
-    isMinimized: () async throws -> ResOrTimeout<Bool?>,
-    isFullscreen: () async throws -> ResOrTimeout<Bool?>,
-) async throws -> ResOrTimeout<InitialWindowRegistrationReads> {
-    guard case .succ(let windowType) = try await windowType() else { return .timeout }
-    guard hasLaunchRequest else { return .succ(InitialWindowRegistrationReads(windowType: windowType, isMinimized: nil, isFullscreen: nil)) }
-    guard case .succ(let minimized) = try await isMinimized(),
-          case .succ(let fullscreen) = try await isFullscreen() else { return .timeout }
-    return .succ(InitialWindowRegistrationReads(windowType: windowType, isMinimized: minimized, isFullscreen: fullscreen))
-}
-
-/// AX replies can belong to a native backing window displaced during a tab remap.
-/// A stale logical ID must not be inserted even when no launch request is active.
-func isInitialWindowRegistrationCurrent(nativeIdBeforeReads: UInt32?, nativeIdAfterReads: UInt32?) -> Bool {
-    nativeIdBeforeReads != nil && nativeIdBeforeReads == nativeIdAfterReads
 }
 
 extension Window {
@@ -378,18 +235,8 @@ private func unbindAndGetBindingDataForNewTilingWindow(_ workspace: Workspace, w
     }
 }
 
-/// Shared deterministic seam for first binding. Callers insert immediately, without awaiting.
 @MainActor
-func initialWindowBindingData(
-    windowType: AxUiElementWindowType,
-    fallbackWorkspace: Workspace,
-    placement: LaunchPlacement,
-    bundleId: String,
-    token: UUID?,
-    observation: LaunchWindowObservation?,
-) -> BindingData {
-    let launchWorkspace = observation.flatMap { placement.claim(bundleId: bundleId, token: token, observation: $0) }
-    let workspace = launchWorkspace.map { Workspace.get(byName: $0) } ?? fallbackWorkspace
+func bindingDataForNewWindow(_ windowType: AxUiElementWindowType, in workspace: Workspace) -> BindingData {
     return switch windowType {
         case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
         case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
