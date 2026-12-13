@@ -69,8 +69,10 @@ extension Window {
         guard let center = try await getCenter(.cancellable), target.isCurrent(self) else { return }
         let targetWorkspace = center.monitorApproximation.visibleWorkspace
         if targetWorkspace != workspace {
-            targetWorkspace.revealTilesForWindowArrival()
-            bindAsFloatingWindow(to: targetWorkspace)
+            FullscreenMovement.arrive(in: targetWorkspace) {
+                bindAsFloatingWindow(to: targetWorkspace)
+                return true
+            }
         }
     }
 }
@@ -100,8 +102,10 @@ private func moveTilingWindow(_ window: Window) {
                 parent = targetWorkspace.rootTilingContainer
                 index = 0
             }
-            targetWorkspace.revealTilesForWindowArrival()
-            window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index)
+            FullscreenMovement.arrive(in: targetWorkspace) {
+                window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index)
+                return true
+            }
         } else if let swapTarget {
             swapWindows(mruDominant: window, swapTarget)
         }

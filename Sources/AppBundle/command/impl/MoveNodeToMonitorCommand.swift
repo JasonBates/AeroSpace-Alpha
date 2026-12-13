@@ -15,19 +15,16 @@ struct MoveNodeToMonitorCommand: Command {
         }
         switch args.target.val.resolve(currentMonitor, wrapAround: args.wrapAround) {
             case .success(let targetMonitor):
-                let changedMonitor = currentMonitor.rect != targetMonitor.rect
+                let direction = args.target.val.directionOrNil
                 let result = moveWindowToMonitor(
                     window,
                     targetMonitor,
                     io,
-                    direction: args.target.val.directionOrNil,
+                    direction: direction,
                     focusFollowsWindow: args.focusFollowsWindow,
                     failIfNoop: args.failIfNoop,
                 )
-                if result == .succ && changedMonitor && args.target.val.directionOrNil?.orientation == .h {
-                    window.isFullscreen = false
-                }
-                return result
+                return FullscreenMovement.finish(result, moving: window, direction: direction)
             case .failure(let msg):
                 return .fail(io.err(msg))
         }

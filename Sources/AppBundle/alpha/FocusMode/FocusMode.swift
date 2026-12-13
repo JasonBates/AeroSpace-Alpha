@@ -43,10 +43,7 @@ final class FocusMode {
         if isActive { stop() } else { revision += 1 }
     }
 
-    func followsFocus(from source: Workspace, direction: CardinalDirection) -> Bool {
-        guard let target else { return false }
-        return !target.stayOnMonitor && direction.orientation == .h && source.name == target.workspaceName && source.isVisible
-    }
+    var canFollowAcrossMonitors: Bool { target?.stayOnMonitor == false }
 
     /// Only an explicit horizontal focus command can carry the overlay to a different workspace.
     /// Normal layout refreshes still end the mode on workspace switches.

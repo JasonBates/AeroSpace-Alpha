@@ -104,4 +104,59 @@ final class FocusModeNavigationTest: XCTestCase {
         try await day.command("focus --window-id \(first.windowId)")
         XCTAssertFalse(FocusMode.shared.isActive)
     }
+
+    func testOrdinaryFocusUsesLastWindowButFocusedWrapEntersAtTheNearEdge() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        let left = Workspace.get(byName: "left")
+        let right = Workspace.get(byName: "right")
+        XCTAssertTrue(day.monitors[0].setVisibleWorkspace(left))
+        XCTAssertTrue(day.monitors[1].setVisibleWorkspace(right))
+        let first = day.open(in: left.rootTilingContainer)
+        let last = day.open(in: left.rootTilingContainer)
+        let editor = day.open(in: right.rootTilingContainer)
+        try await day.command("focus --window-id \(first.windowId)")
+        try await day.command("focus --window-id \(editor.windowId)")
+        try await day.command(focus + "left")
+        XCTAssertTrue(globalFocus.windowOrNil === first)
+        try await day.command("focus --window-id \(last.windowId)")
+        try await day.command("focus --window-id \(editor.windowId)")
+        try await day.command("focus-mode")
+        try await day.command(focus + "--boundaries-action fail right", expecting: 2)
+        XCTAssertEqual(FocusMode.shared.windowId, editor.windowId)
+        try await day.command(focus + "--boundaries-action wrap-around-all-monitors right")
+        XCTAssertTrue(globalFocus.windowOrNil === first)
+        XCTAssertEqual(FocusMode.shared.windowId, first.windowId)
+    }
+
+    func testVerticalCrossingExitsFocusMode() async throws {
+        let lower = LifecycleMonitor(
+            monitorAppKitNsScreenScreensId: 2, name: "Lower",
+            rect: Rect(topLeftX: 0, topLeftY: 1080, width: 1920, height: 1080), isMain: false,
+        )
+        let day = LifecycleScenario(monitors: lifecycleMonitors(1) + [lower])
+        let top = Workspace.get(byName: "top")
+        let bottom = Workspace.get(byName: "bottom")
+        XCTAssertTrue(day.monitors[0].setVisibleWorkspace(top))
+        XCTAssertTrue(day.monitors[1].setVisibleWorkspace(bottom))
+        let source = day.open(in: top.rootTilingContainer)
+        let destination = day.open(in: bottom.rootTilingContainer)
+        try await day.command("focus --window-id \(source.windowId)")
+        try await day.command("focus-mode")
+        try await day.command(focus + "down")
+        XCTAssertTrue(globalFocus.windowOrNil === destination)
+        XCTAssertFalse(FocusMode.shared.isActive)
+    }
+
+    func testExplicitFullscreenEndsFocusModeOnlyWhenEntering() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(1))
+        let tile = day.open(in: globalFocus.workspace.rootTilingContainer)
+        try await day.command("focus --window-id \(tile.windowId)")
+        try await day.command("focus-mode")
+        try await day.command("fullscreen --fail-if-noop off", expecting: 2)
+        XCTAssertTrue(FocusMode.shared.isActive)
+        try await day.command("fullscreen --no-outer-gaps on")
+        XCTAssertFalse(FocusMode.shared.isActive)
+        XCTAssertTrue(tile.isFullscreen)
+        XCTAssertTrue(tile.noOuterGapsInFullscreen)
+    }
 }
