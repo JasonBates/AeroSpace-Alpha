@@ -8,6 +8,38 @@ final class ResizeGestureTest: XCTestCase {
 
     override func tearDown() async throws { try await resetManipulatedWithMouseIfPossible() }
 
+    func testCancellationDuringNativeReadRefusesFurtherChangesUntilRelease() async throws {
+        config.adaptiveLayout.enabled = .constant(true)
+        let workspace = globalFocus.workspace
+        let root = workspace.rootTilingContainer
+        let first = TestWindow.new(id: 1, parent: root)
+        TestWindow.new(id: 2, parent: root)
+        try await workspace.layoutWorkspace()
+        let initial = try XCTUnwrap(first.lastAppliedLayoutPhysicalRect)
+        first.setAxFrame(nil, CGSize(width: initial.width + 40, height: initial.height))
+        try await resizeWithMouse(first)
+        let retained = root.children.map(\.hWeight)
+        cancelResizeWithMouseGesture(for: Workspace.get(byName: "other"))
+        XCTAssertNotNil(currentResizeAnchor(for: workspace))
+
+        first.setAxFrame(nil, CGSize(width: initial.width + 100, height: initial.height))
+        first.onGetAxRect = { cancelResizeWithMouseGesture(for: workspace) }
+        try await resizeWithMouse(first)
+        first.onGetAxRect = nil
+        try await resizeWithMouse(first)
+        XCTAssertEqual(root.children.map(\.hWeight), retained)
+        XCTAssertNil(currentResizeAnchor(for: workspace))
+        try await resetManipulatedWithMouseIfPossible()
+        XCTAssertNil(currentlyManipulatedWithMouseWindowId)
+        XCTAssertNil(first.lastAppliedLayoutPhysicalRect)
+
+        try await workspace.layoutWorkspace()
+        let next = try XCTUnwrap(first.lastAppliedLayoutPhysicalRect)
+        first.setAxFrame(nil, CGSize(width: next.width + 25, height: next.height))
+        try await resizeWithMouse(first)
+        XCTAssertEqual(first.hWeight, retained[0] + 25, accuracy: 0.001)
+    }
+
     func testDisabledAdaptiveLayoutUsesSameHiddenSharesForCommandAndDrag() async throws {
         config.adaptiveLayout.enabled = .constant(false)
         let workspace = globalFocus.workspace

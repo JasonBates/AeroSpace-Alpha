@@ -216,3 +216,15 @@ extension Workspace {
         _ = Result { try process.run() }
     }
 }
+
+extension TreeNode {
+    /// Focus also skips unavailable windows, even when their group was used most recently.
+    /// E.g. floatingWindowsContainer stays the most recent child of the workspace after its last window is closed
+    var mostRecentNonEmptyWindowRecursive: Window? {
+        if let window = self as? Window { return window.lifeStatus == .alive ? window : nil }
+        for child in _mruChildren {
+            if let window = child.mostRecentNonEmptyWindowRecursive { return window }
+        }
+        return nil
+    }
+}

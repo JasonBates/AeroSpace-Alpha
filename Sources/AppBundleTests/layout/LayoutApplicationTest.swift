@@ -6,6 +6,28 @@ import XCTest
 final class LayoutApplicationTest: XCTestCase {
     override func setUp() async throws { setUpWorkspacesForTests() }
 
+    func testNestedSplitKeepsDraggedSlotAndSkipsHiddenSiblingWithoutMovingOtherWindows() throws {
+        let workspace = globalFocus.workspace
+        let root = workspace.rootTilingContainer
+        let column = TilingContainer.newVTiles(parent: root, adaptiveWeight: 800, index: INDEX_BIND_LAST)
+        let top = TestWindow.new(id: 1, parent: column)
+        let hidden = TestWindow.new(id: 2, parent: column)
+        let bottom = TestWindow.new(id: 3, parent: column)
+        let right = TestWindow.new(id: 4, parent: root, adaptiveWeight: 1120)
+        hidden.lifeStatus = .invisible
+        let all = try XCTUnwrap(workspace.planTiling())
+        let duringDrag = try XCTUnwrap(workspace.planTiling(excluding: top.windowId))
+
+        XCTAssertEqual(all.windows.map(\.window), [top, bottom, right])
+        XCTAssertEqual(duringDrag.windows.map(\.window), [bottom, right])
+        XCTAssertEqual(duringDrag.windows.map(\.placement), all.windows.dropFirst().map(\.placement))
+        XCTAssertEqual(duringDrag.containers.map(\.container), [root, column])
+        let update = try XCTUnwrap(duringDrag.containers.last)
+        XCTAssertNil(update.cache)
+        XCTAssertTrue(update.weights.isEmpty)
+        XCTAssertNil(root.adaptiveLayoutProportionCache)
+    }
+
     func testPlanningDoesNotApplyFramesOrChangeWeights() throws {
         let workspace = globalFocus.workspace
         let root = workspace.rootTilingContainer
