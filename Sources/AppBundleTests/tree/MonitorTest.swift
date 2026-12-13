@@ -73,6 +73,54 @@ final class MonitorTest: XCTestCase {
         assertEquals(left.visibleWorkspace, leftVisible)
     }
 
+    func testReconnectRestoresPinnedWorkspaceCoveredByFocusedDisplay() {
+        let monitors = lifecycleMonitors(3)
+        let (left, centre, right) = (monitors[0], monitors[1], monitors[2])
+        setMonitorInfosForTests(monitors)
+        config.workspaceToMonitorForceAssignment = [
+            "2": [.sequenceNumber(1)], "4": [.sequenceNumber(2)], "5": [.sequenceNumber(2)], "8": [.sequenceNumber(3)],
+        ]
+        let work = Workspace.get(byName: "5")
+        let other = Workspace.get(byName: "4")
+        let planning = Workspace.get(byName: "8")
+        let editor = TestWindow.new(id: 1, parent: work.rootTilingContainer)
+        let planner = TestWindow.new(id: 2, parent: planning.rootTilingContainer)
+        assertTrue(left.setVisibleWorkspace(Workspace.get(byName: "2")))
+        assertTrue(editor.focusWindow())
+        assertTrue(planner.focusWindow())
+
+        setMonitorInfosForTests([left, centre])
+        assertTrue(centre.visibleWorkspace === planning)
+        // A refresh can rebind another pinned workspace last without making it visible.
+        assertTrue(centre.bindWorkspace(other))
+        setMonitorInfosForTests([left, centre, right])
+
+        assertTrue(centre.visibleWorkspace === work)
+        assertTrue(right.visibleWorkspace === planning)
+        assertTrue(globalFocus.windowOrNil === planner)
+        assertEquals(left.visibleWorkspace.name, "2")
+    }
+
+    func testUserSwitchOnFallbackDisplaySurvivesReconnect() {
+        let monitors = lifecycleMonitors(2)
+        setMonitorInfosForTests(monitors)
+        config.workspaceToMonitorForceAssignment = ["work": [.main], "other": [.main], "planning": [.secondary]]
+        let work = Workspace.get(byName: "work")
+        let other = Workspace.get(byName: "other")
+        let planning = Workspace.get(byName: "planning")
+        assertTrue(TestWindow.new(id: 1, parent: work.rootTilingContainer).focusWindow())
+        assertTrue(TestWindow.new(id: 2, parent: planning.rootTilingContainer).focusWindow())
+
+        setMonitorInfosForTests([monitors[0]])
+        assertTrue(monitors[0].visibleWorkspace === planning)
+        assertTrue(other.focusWorkspace())
+        setMonitorInfosForTests(monitors)
+
+        assertTrue(monitors[0].visibleWorkspace === other)
+        assertTrue(monitors[1].visibleWorkspace === planning)
+        assertTrue(globalFocus.workspace === other)
+    }
+
     func testWorkspaceShownElsewhereMeanwhileStaysThere() {
         let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080))
         let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080))

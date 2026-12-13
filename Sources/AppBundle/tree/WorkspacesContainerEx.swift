@@ -43,8 +43,10 @@ extension WorkspacesContainer {
 // todo accepting point parameter looks suboptimal
 @MainActor private func getStubWorkspace(forPoint point: Point) -> Workspace {
     let container = point.monitorApproximation.toMonitorOrRearrangeMonitors().getWorkspacesContainerOrCreate()
+    // When a displaced workspace goes home, the workspace it covered may be
+    // pinned to this very monitor. Prefer it over the last workspace rebound by a refresh.
     if let prev = container.prevVisibleWorkspaceName.map({ Workspace.get(byName: $0) }),
-       !prev.isVisible && prev.workspaceMonitorInfo.rect.topLeftCorner == point && prev.forceAssignedMonitorInfo == nil
+       !prev.isVisible && prev.workspaceMonitorInfo.rect.topLeftCorner == point && isValidAssignment(workspace: prev, point: point)
     {
         return prev
     }
