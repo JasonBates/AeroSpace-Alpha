@@ -14,13 +14,12 @@ final class MacApp: AbstractApp {
     private let axApp: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
-    private var enumeration = WindowEnumerationState()
+    private let windowIdentity = NativeWindowIdentity()
     private(set) var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     @MainActor private(set) var launchPlacementSnapshot: MacAppRefreshResult?
     private var thread: Thread?
     private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
-    private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
     /*conforms*/ var name: String? { nsApp.localizedName }
     /*conforms*/ var execPath: String? { nsApp.executableURL?.path }
     /*conforms*/ var bundlePath: String? { nsApp.bundleURL?.path }
@@ -107,16 +106,9 @@ final class MacApp: AbstractApp {
     /// allAppsMap (and in list-apps) for good. The process id is the real one (see resolveRealPid), so ask the kernel too
     var isGone: Bool { nsApp.isTerminated || isProcessGone(pid) }
 
-    func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { windowIdMapping.forward[windowId] }
+    func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { windowIdentity.nativeId(of: windowId) }
 
-    func opaqueWindowId(of nativeWindowId: UInt32) -> OpaqueWindowId? { windowIdMapping.backward[nativeWindowId] }
-
-    @MainActor private func getOrRegisterOpaqueWindowId(_ nativeWindowId: UInt32) -> OpaqueWindowId {
-        if let existing = windowIdMapping.backward[nativeWindowId] { return existing }
-        let windowId = OpaqueWindowId.nextUniqId()
-        windowIdMapping.put(windowId, nativeWindowId)
-        return windowId
-    }
+    func opaqueWindowId(of nativeWindowId: UInt32) -> OpaqueWindowId? { windowIdentity.logicalId(of: nativeWindowId) }
 
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
@@ -132,12 +124,11 @@ final class MacApp: AbstractApp {
         switch focused {
             case .succ(let id?): nativeWindowId = id
             case .succ(nil), nil:
-                enumeration.pendingFocus = nil
+                windowIdentity.recordFocus(nil)
                 return .succ(nil)
             case .timeout: return .timeout
         }
-        enumeration.pendingFocus = opaqueWindowId(of: nativeWindowId).flatMap { MacWindow.allWindowsMap[$0] } == nil
-            ? nativeWindowId : nil
+        windowIdentity.recordFocus(nativeWindowId)
         // Resolve tab swaps before registering the focused native ID. Otherwise a new tab would
         // emit window-detected and run callbacks before refresh discovers its existing logical window.
         let result = try await refreshAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
@@ -169,7 +160,7 @@ final class MacApp: AbstractApp {
         until deadline: DispatchTime,
         _ body: @Sendable @escaping (AXUIElement, AXUIElement, RunLoopJob) throws -> T?,
     ) -> ResOrTimeout<T?> {
-        guard let thread, let nativeId = windowIdMapping.forward[windowId] else { return .succ(nil) }
+        guard let thread, let nativeId = windowIdentity.nativeId(of: windowId) else { return .succ(nil) }
         guard DispatchTime.now() < deadline else { return .timeout }
         let expires = min(deadline, DispatchTime.now() + .milliseconds(500))
         let future = CompletableFuture<T?>()
@@ -218,7 +209,7 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
-        guard let nativeWindowId = windowIdMapping.forward[windowId] else { return nil }
+        guard let nativeWindowId = windowIdentity.nativeId(of: windowId) else { return nil }
         return try await AppBundle::getWindowLevel(forNativeId: nativeWindowId, cm)
     }
 
@@ -274,12 +265,11 @@ final class MacApp: AbstractApp {
             if requireCompleteEnumeration { throw LaunchWindowBaselineError.unavailable }
             return .empty
         }
-        let previousStatuses = enumeration.lastStatuses
-        let pendingAtStart = enumeration.pendingFocus
         let locked = frontmostAppBundleId == lockScreenAppBundleId
+        let prior = windowIdentity.beforeRead
         let snapshot = try await thread
-            .runInLoop(.cancellable) { [pid, windows, axApp, bgTabsScheduledForPrune] job -> ([UInt32: WindowLifeStatus], WindowListRead, [UInt32: AxNativeTabGroupFingerprint], Set<UInt32>) in
-                var tracked = windowsAfterTabPruning(windows.threadGuarded, pruning: bgTabsScheduledForPrune, pendingFocus: pendingAtStart)
+            .runInLoop(.cancellable) { [pid, windows, axApp] job -> NativeWindowIdentity.Snapshot in
+                var tracked = prior.retainingWindows(windows.threadGuarded)
                 let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
                     ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
                     : axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr).flattened()
@@ -327,48 +317,24 @@ final class MacApp: AbstractApp {
                 let observation = WindowListRead.observe(
                     tracked: tracked.keys,
                     enumerated: liveWindowIds,
-                    previous: previousStatuses,
+                    previous: prior.statuses,
                     unresponsive: unresponsive,
                     locked: locked,
                 )
-                return (observation.statuses, observation.read, tracked.mapValues(\.fingerprint), fingerprintPending)
+                return NativeWindowIdentity.Snapshot(
+                    statuses: observation.statuses,
+                    read: observation.read,
+                    fingerprints: tracked.mapValues(\.fingerprint),
+                    fingerprintPending: fingerprintPending,
+                )
             }
-        var aliveOrInvisible = snapshot.0
-        let incomplete = snapshot.1 != .complete
-        let fingerprintPending = snapshot.3
-        bgTabsScheduledForPrune = []
-        windowsCount = aliveOrInvisible.count
-        for id in fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
-
-        let candidate = enumeration.record(
-            &aliveOrInvisible,
-            pendingAtStart: pendingAtStart,
-            incomplete: incomplete,
-            fingerprintPending: fingerprintPending,
-            nativeTabs: experimentalNativeTabs,
-            mouseDown: isLeftMouseButtonDown,
-        ) { [windowIdMapping] background, frontmost in
-            // A known destination is an independent managed window (Cmd-W can focus one on
-            // another workspace). Neither defer it nor merge it into the source.
-            guard !locked, nativeTabFingerprintsMatch(snapshot.2[background], snapshot.2[frontmost]) else { return false }
-            let source = windowIdMapping.backward[background].flatMap { MacWindow.allWindowsMap[$0] }
-            let destination = windowIdMapping.backward[frontmost].flatMap { MacWindow.allWindowsMap[$0] }
-            return canRemapNativeTabWindow(source: source, destination: destination)
-        }
-        if let candidate { applyNativeTabSwap(candidate, &aliveOrInvisible) }
-        var result: [OpaqueWindowId: WindowLifeStatus] = [:]
-        for (id, lifeStatus) in aliveOrInvisible {
-            result[getOrRegisterOpaqueWindowId(id)] = lifeStatus
-        }
-        for windowId in setFrameJobs.keys where !result.keys.contains(windowId) {
-            cancelFrameWrite(windowId)
-        }
-        if !incomplete && fingerprintPending.isEmpty {
-            windowIdMapping.removeAll { windowId, _ in
-                result[windowId] == nil && MacWindow.allWindowsMap[windowId] == nil && !isClosedWindowCached(windowId)
-            }
-        }
-        let snapshotResult = enumeration.result(windows: result, read: snapshot.1)
+        windowsCount = snapshot.statuses.count
+        for id in snapshot.fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
+        let snapshotResult = windowIdentity.reconcile(
+            snapshot, after: prior,
+            nativeTabs: experimentalNativeTabs, mouseDown: isLeftMouseButtonDown, locked: locked,
+            pendingWrites: setFrameJobs.keys, cancelFrameWrite: cancelFrameWrite,
+        )
         launchPlacementSnapshot = snapshotResult
         return snapshotResult
     }
@@ -393,24 +359,6 @@ final class MacApp: AbstractApp {
         app.reconcileKnownWindows(snapshot)
         let managedIds = MacWindow.allWindows.filter { $0.macApp === app }.map(\.windowId)
         return LaunchWindowBaseline(process: identity, windowIds: Set(snapshot.windows.keys).union(managedIds))
-    }
-
-    private var bgTabsScheduledForPrune: Set<UInt32> = []
-    @MainActor private func applyNativeTabSwap(
-        _ candidate: (background: UInt32, frontmost: UInt32),
-        _ statuses: inout [UInt32: WindowLifeStatus],
-    ) {
-        let logicalId = getOrRegisterOpaqueWindowId(candidate.background)
-        let oldWindow = MacWindow.allWindowsMap[logicalId]
-        cancelFrameWrite(logicalId)
-        guard remapNativeTabWindow(
-            background: candidate.background,
-            frontmost: candidate.frontmost,
-            mapping: &windowIdMapping,
-            window: oldWindow,
-        ) != nil else { return }
-        statuses[candidate.background] = nil
-        bgTabsScheduledForPrune.insert(candidate.background)
     }
 
     @MainActor func reconcileKnownWindows(_ result: MacAppRefreshResult) {
@@ -444,7 +392,7 @@ final class MacApp: AbstractApp {
         _ cm: CancellationMode,
         _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> T?,
     ) async throws -> T? {
-        guard let nativeWindowId = windowIdMapping.forward[windowId] else { return nil }
+        guard let nativeWindowId = windowIdentity.nativeId(of: windowId) else { return nil }
         return try await thread?.runInLoop(cm) { [windows] job in
             guard let window = windows.threadGuarded[nativeWindowId] else { return nil }
             return try body(window.ax, job)
@@ -469,7 +417,7 @@ final class MacApp: AbstractApp {
         _ body: @Sendable @escaping (AXUIElement, AXUIElement, RunLoopJob) throws -> WindowOperationOutcome,
     ) -> RunLoopJob {
         if channel != .focus { cancelFrameWrite(windowId) }
-        guard let nativeWindowId = windowIdMapping.forward[windowId], let thread else {
+        guard let nativeWindowId = windowIdentity.nativeId(of: windowId), let thread else {
             trace?.finish(.missing)
             onMissing?()
             return .cancelled
@@ -527,11 +475,6 @@ func axNativeTabGroupFingerprint(of ax: AxUiElementMock) -> ResOrTimeout<AxNativ
         hasFullscreenButton: fullscreenButton != nil,
         hasMinimizeButton: minimizeButton != nil,
     ))
-}
-
-func nativeTabFingerprintsMatch(_ background: AxNativeTabGroupFingerprint?, _ frontmost: AxNativeTabGroupFingerprint?) -> Bool {
-    guard let background, let frontmost else { return false }
-    return background == frontmost
 }
 
 private final class AxWindow {
