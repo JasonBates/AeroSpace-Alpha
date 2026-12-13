@@ -92,7 +92,7 @@ func resolveFocusAfterWindowRemoval(wasFocused: Bool, previousWindow: Window?, w
     if oldFocus.workspace != newFocus.workspace { workspaceFocusHold = nil }
 
     newFocus.windowOrNil?.markAsMostRecentChild()
-    FocusedWindowBorder.shared.refresh() // Right away, not after the next layout pass
+    FocusOverlays.shared.refreshBorder() // Right away, not after the next layout pass
     return true
 }
 extension Window {
