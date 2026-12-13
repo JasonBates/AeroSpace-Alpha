@@ -6,6 +6,7 @@ private let geometryEpsilon: CGFloat = 0.000_001
 
 /// Capture the model that owns the baseline. Replaying one axis of a corner
 /// drag after the other becomes stale could resize completely different siblings.
+// periphery:ignore - synthesized equality checks every baseline input before reusing a drag
 private struct ResizeContext: Equatable {
     let generation: Int
     let workspace: ObjectIdentifier
@@ -65,6 +66,7 @@ private struct DragEdge {
 
     /// A refused frame can be reported again, including during a drag along
     /// the other axis. Suppress only the repeated correction for this axis.
+    // periphery:ignore - synthesized equality compares both observed and accepted geometry
     struct Correction: Equatable {
         let observed: CGFloat
         let size: CGFloat
