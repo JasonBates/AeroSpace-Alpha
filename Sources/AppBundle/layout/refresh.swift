@@ -6,40 +6,6 @@ let desktopSessions = DesktopSessionCoordinator()
 @MainActor var activeRefreshTask: Task<Void, Never>? { desktopSessions.active }
 
 @MainActor
-private var refreshRetry = RefreshRetryState()
-@MainActor var refreshTotals: RefreshRetryState.Totals { refreshRetry.totals }
-
-@MainActor
-private var refreshRetryTimer: Task<(), Never>? = nil
-/// Unit tests don't start retries: one would run a refresh session against the real desktop in a later test
-@MainActor
-var enumerationRetryRequestsForTests: [RefreshRetryCause] = []
-
-/// Schedule a delayed complete refresh because some app didn't respond in time to the window enumeration
-/// request, or to another AX read that a decision about a window waits on (AX timeout series, upstream 2a0035f5).
-/// One pending retry, due at the earliest time any cause asks for. Upstream PR #2326, issue #1615
-@MainActor
-func scheduleEnumerationRetry(_ cause: RefreshRetryCause) {
-    if isUnitTest {
-        enumerationRetryRequestsForTests.append(cause)
-        return
-    }
-    guard let due = refreshRetry.requested(cause, now: .now) else { return }
-    refreshRetryTimer?.cancel()
-    refreshRetryTimer = Task.startUnstructured { @MainActor in
-        try? await Task.sleep(until: due, clock: .continuous)
-        if Task.isCancelled { return } // Replaced by an earlier retry
-        refreshRetryTimer = nil
-        if refreshRetry.retryFired() { startEnumerationRetrySession() }
-    }
-}
-
-@MainActor
-private func startEnumerationRetrySession() {
-    scheduleCancellableCompleteRefreshSession(.ax("windowsEnumerationRetry"), request: .retry)
-}
-
-@MainActor
 func scheduleCancellableCompleteRefreshSession(
     _ event: RefreshSessionEvent,
     optimisticallyPreLayoutWorkspaces: Bool = false,
@@ -79,7 +45,7 @@ private func runHeavyCompleteRefreshSession(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     if !TrayMenuModel.shared.isEnabled { return }
-    refreshRetry.sessionStarted()
+    refreshRetries.sessionStarted()
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
             try await syncFocusFromMacOs(.cancellable)
@@ -109,7 +75,7 @@ private func runHeavyCompleteRefreshSession(
         case .failure(let err as CancellationError): check(assumeCancellable, "Non cancellable refresh session was canceled: \(err) (\(type(of: err)))")
         case .failure(let err): die("Illegal error: \(err)")
     }
-    if refreshRetry.sessionEnded(completed: (try? res.get()) != nil), !isUnitTest { startEnumerationRetrySession() }
+    refreshRetries.sessionEnded(completed: (try? res.get()) != nil)
 }
 
 @MainActor
@@ -228,44 +194,23 @@ private func layoutWorkspaces() async throws {
     if !TrayMenuModel.shared.isEnabled {
         FocusMode.shared.stop()
         for workspace in Workspace.all {
-            workspace.allInhabitedLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
+            WorkspaceParking.reveal(workspace)
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
         FocusOverlays.shared.hide()
-        HideCornerCovers.shared.hideAll()
+        WorkspaceParking.removeCovers()
         return
     }
     await FocusMode.shared.syncWithFocus()
     let monitors = globalUnsortedMonitorInfos
-    let spots = hideSpots(monitors.map(\.rect))
-    var monitorToHideSpot: [Point: (corner: OptimalHideCorner, monitor: MonitorInfo)] = [:]
-    for (monitor, spot) in zip(monitors, spots) {
-        monitorToHideSpot[monitor.rect.topLeftCorner] = (spot.corner, monitors[spot.monitorIndex])
-    }
-
+    let parking = WorkspaceParking(monitors: monitors)
     // to reduce flicker, first unhide visible workspaces, then hide invisible ones
     for monitor in monitors {
         let workspace = monitor.visibleWorkspace
-        workspace.allInhabitedLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
+        WorkspaceParking.reveal(workspace)
         try await workspace.layoutWorkspace()
     }
-    var coveredSpots: [HideCornerCoverSpot: Rect] = [:]
-    for workspace in Workspace.all where !workspace.isVisible {
-        guard let monitorInfo = workspace.nodeMonitorInfo else { continue }
-        let spot = monitorToHideSpot[monitorInfo.rect.topLeftCorner]
-        let windows = workspace.allInhabitedLeafWindowsRecursive
-        for window in windows {
-            guard !workspace.isVisible, workspace.nodeMonitorInfo != nil, window.nodeWorkspace === workspace else { continue }
-            try await (window as! MacWindow).hideInCorner(spot?.corner ?? .bottomRightCorner, on: spot?.monitor) // todo as!
-        }
-        if workspace.nodeMonitorInfo != nil, !workspace.isVisible, config.hiddenWindowsOcclusionCover && !windows.isEmpty {
-            let corner = spot?.corner ?? .bottomRightCorner
-            let monitor = spot?.monitor ?? monitorInfo
-            coveredSpots[HideCornerCoverSpot(monitorTopLeft: monitor.rect.topLeftCorner, corner: corner)] =
-                hideCornerCoverRect(visibleRect: monitor.visibleRect, corner: corner)
-        }
-    }
-    HideCornerCovers.shared.sync(coveredSpots)
+    try await parking.hideInactiveWorkspaces()
     FocusOverlays.shared.refreshAfterLayout()
 }
 

@@ -65,77 +65,30 @@ struct MoveCommand: Command {
               workspace.isVisible, workspace.workspaceMonitorInfo.rect == source.rect
         else { return .fail(io.err("The window changed while reading its frame")) }
 
-        let direction = args.direction.val
-        let axis = direction.orientation
-        let pixels = args.floatingPixels.map { CGFloat($0) } ?? source.rect.getDimension(axis) * 0.1
-        guard pixels > 0 else { return .succ }
-        let target = args.boundaries == .allMonitorsOuterFrame ? adjacentMonitor(source, rect.center, direction) : nil
-        let wrap = target == nil && args.boundariesAction == .wrapAroundAllMonitors
-        let sign = CGFloat(direction.focusOffset)
-        if target == nil && !wrap {
-            // Limit only the leading edge. Reversing a partial crossing must still be a normal nudge.
-            let room = direction.isPositive
-                ? (source.visibleRect.bottomRightCorner - rect.bottomRightCorner).getProjection(axis)
-                : (rect.topLeftCorner - source.visibleRect.topLeftCorner).getProjection(axis)
-            if pixels > room && args.boundariesAction == .fail { return .fail }
-            if room > 0 { window.setAxFrame(rect.topLeftCorner.addingOffset(axis, sign * min(pixels, room)), nil, reason: .move) }
-            return .succ
+        let step = FloatingMovement(monitors: globalUnsortedMonitorInfos).plan(
+            rect, from: source, toward: args.direction.val, distance: args.floatingPixels.map { CGFloat($0) },
+            acrossMonitors: args.boundaries == .allMonitorsOuterFrame, action: args.boundariesAction,
+        )
+        switch step {
+            case .stop: return .succ
+            case .reject: return .fail
+            case .nudge(let point):
+                window.setAxFrame(point, nil, reason: .move)
+            case .place(let destination, let frame):
+                if destination.rect != source.rect {
+                    // Without the workspace change, layout projects the AX move back onto the original monitor.
+                    let result = moveWindowToMonitor(
+                        window, destination, io,
+                        direction: args.direction.val,
+                        focusFollowsWindow: globalFocus.windowOrNil == window,
+                        failIfNoop: false,
+                    )
+                    guard result == .succ else { return result }
+                }
+                window.setAxFrame(frame.topLeftCorner, frame.size == rect.size ? nil : frame.size, reason: .monitorMove)
         }
-
-        // Allow the window to straddle a shared edge until its centre crosses. macOS can pin a title bar
-        // to the top of the visible frame, so another upward nudge there must also be able to cross.
-        let center = rect.center.addingOffset(axis, sign * pixels)
-        let pinned = direction == .up && rect.minY <= source.visibleRect.minY
-        // Match layout's monitor choice at fractional coordinates. Beyond an outer edge the nearest
-        // monitor is still the source, so wrapping needs the physical bounds instead.
-        let staysOnSource = wrap ? source.rect.contains(center) : center.monitorApproximation.rect == source.rect
-        if staysOnSource && !pinned {
-            window.setAxFrame(rect.topLeftCorner.addingOffset(axis, sign * pixels), nil, reason: .move)
-            return .succ
-        }
-
-        let destination = target ?? oppositeMonitor(source, rect.center, direction)
-        let bounds = destination.visibleRect
-        var proposed = center
-        if wrap {
-            let entry = direction.isPositive ? bounds.topLeftCorner : bounds.bottomRightCorner
-            proposed = axis == .h ? Point(x: entry.x, y: center.y) : Point(x: center.x, y: entry.y)
-        }
-        let frame = floatingFrame(center: proposed, size: rect.size, within: bounds)
-        if destination.rect != source.rect {
-            // Without the workspace change, layout projects the AX move back onto the original monitor.
-            let result = moveWindowToMonitor(
-                window, destination, io,
-                direction: direction,
-                focusFollowsWindow: globalFocus.windowOrNil == window,
-                failIfNoop: false,
-            )
-            guard result == .succ else { return result }
-        }
-        window.setAxFrame(frame.topLeftCorner, frame.size == rect.size ? nil : frame.size, reason: .monitorMove)
         return .succ
     }
-}
-
-// Follow the window centre's line of travel. A long nudge must not skip a narrow neighbour,
-// and a display offset from that line must not attract the window across empty space.
-@MainActor private func adjacentMonitor(_ source: MonitorInfo, _ center: Point, _ direction: CardinalDirection) -> MonitorInfo? {
-    let edge: Point = switch direction {
-        case .left: Point(x: source.rect.minX - 1, y: center.y)
-        case .right: Point(x: source.rect.maxX, y: center.y)
-        case .up: Point(x: center.x, y: source.rect.minY - 1)
-        case .down: Point(x: center.x, y: source.rect.maxY)
-    }
-    return globalUnsortedMonitorInfos.first { $0.rect.contains(edge) }
-}
-
-@MainActor private func oppositeMonitor(_ source: MonitorInfo, _ center: Point, _ direction: CardinalDirection) -> MonitorInfo {
-    let axis = direction.orientation
-    let line = globalUnsortedMonitorInfos.filter {
-        let point = axis == .h ? Point(x: $0.rect.minX, y: center.y) : Point(x: center.x, y: $0.rect.minY)
-        return $0.rect.contains(point)
-    }
-    return line.minBy { $0.rect.topLeftCorner.getProjection(axis) * CGFloat(direction.focusOffset) } ?? source
 }
 
 @MainActor private func hitWorkspaceBoundaries(
