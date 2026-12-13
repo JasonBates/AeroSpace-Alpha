@@ -4,6 +4,7 @@ excluded:
 
 # https://realm.github.io/SwiftLint/rule-directory.html
 only_rules:
+  - custom_rules
   # - line_length # todo fix it
   - colon
   - computed_accessors_order
@@ -48,3 +49,51 @@ switch_case_alignment:
 
 strict: true
 # quiet: true
+
+# Keep UI, input and navigation decisions behind their Alpha entry points.
+# Paths scope the rules to production code. Match identifiers, ignoring comments and strings.
+custom_rules:
+  alpha_border_ownership:
+    included: 'Sources/AppBundle/'
+    excluded: 'Sources/AppBundle/alpha/(FocusOverlays\.swift|FocusBorder/)'
+    regex: '\bFocusedWindowBorder(Panel|View)?\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Use FocusOverlays for border presentation."
+    severity: error
+  alpha_dimmer_ownership:
+    included: 'Sources/AppBundle/'
+    excluded: 'Sources/AppBundle/alpha/(FocusOverlays\.swift|FocusMode/FocusDimmer\.swift)'
+    regex: '\b(FocusDimmer|FocusDimPanel|FocusDimmingView)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Use FocusOverlays for backdrop presentation."
+    severity: error
+  alpha_border_policy:
+    included: 'Sources/AppBundle/alpha/FocusBorder/'
+    regex: '\b(FocusMode|FocusOverlays)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Pass presentation values into the border instead of reading other overlays."
+    severity: error
+  alpha_sizing_input:
+    included: 'Sources/AppBundle/(alpha/(AdaptiveLayout|IndependentResize|Sizing)/|layout/layoutRecursive\.swift$)'
+    regex: '\b(AppKit|SwiftUI|AXUIElement|getAxRect|setAxFrame|NSEvent|NSWindow|NSPanel|NSWorkspace|MouseDragTarget|mouseLocation|isLeftMouseButtonDown|currentlyManipulatedWithMouseWindowId|adaptiveMouse\w+|currentResizeAnchor|resizeGesture|resizeWithMouseTask|invalidatedWindowId)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Pass gesture values into sizing. Read macOS state in the input adapter."
+    severity: error
+  alpha_sizing_direction:
+    included: 'Sources/AppBundle/alpha/AdaptiveLayout/'
+    regex: '\b(IndependentColumn|resizeColumn)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Keep independent resize decisions outside the shared adaptive sizing calculations."
+    severity: error
+  alpha_focus_navigation:
+    included: 'Sources/AppBundle/command/'
+    regex: '\bFocusMode\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Delegate Focus Mode decisions to the Alpha feature."
+    severity: error
+  alpha_fullscreen_movement:
+    included: 'Sources/AppBundle/(command/impl/Move\w*|mouse/moveWithMouse)\.swift$'
+    regex: '\bisFullscreen(?=\s*=(?!=))'
+    match_kinds: [identifier, typeidentifier]
+    message: "Use the shared fullscreen movement policy."
+    severity: error

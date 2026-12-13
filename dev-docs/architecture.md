@@ -112,3 +112,26 @@ queues changes to focus and Focus Mode across two displays while refresh
 requests accumulate. The [window trace tests](../Sources/AppBundleTests/TraceCommandTest.swift)
 exercise the diagnostic commands through server dispatch. Neither requires
 controlling a real desktop.
+
+### Changing resize, navigation or presentation in Alpha 2.1
+
+- [Sizing](../Sources/AppBundle/alpha/Sizing) shares tile selection, row
+  constraints and column weights between keyboard and mouse. The adapters
+  read native frames and apply corrections. The drag owns a baseline and
+  passes the fixed edge to layout as a `WorkspaceResizeAnchor`.
+  IndependentResize uses AdaptiveLayout for width calculations. Keep this
+  dependency one-way.
+- [FullscreenMovement](../Sources/AppBundle/alpha/Navigation/FullscreenMovement.swift)
+  handles successful horizontal moves and keeps track of the tile covering
+  a visible destination before the arriving window changes focus.
+  [FocusNavigation](../Sources/AppBundle/alpha/FocusMode/FocusNavigation.swift)
+  uses the same crossing decision for tile selection and Focus Mode continuity.
+- [FocusOverlays](../Sources/AppBundle/alpha/FocusOverlays.swift) owns panel
+  levels, redraw order and drag tracking. Refresh both overlays after layout.
+  Refresh only the border on a pointer or focus change.
+
+Run `./test.sh` to check these boundaries. The [SwiftLint rules](../.swiftlint.yml)
+flag specific identifiers in production files, including direct panel access
+and native input reads in sizing. They cannot catch every indirect dependency.
+When introducing a new entry point, check its callers and update the rules
+if needed.
