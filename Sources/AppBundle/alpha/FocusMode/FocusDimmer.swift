@@ -5,6 +5,7 @@ import Common
 @MainActor
 final class FocusDimmer {
     static let shared = FocusDimmer()
+    static let panelLevel = NSWindow.Level.floating
 
     private var panels: [FocusDimPanel] = []
     private var animationGeneration = 0
@@ -65,7 +66,7 @@ private final class FocusDimPanel: NSPanel {
             backing: .buffered,
             defer: false,
         )
-        level = .floating
+        level = FocusDimmer.panelLevel
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false

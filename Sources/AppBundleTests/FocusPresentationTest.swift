@@ -1,10 +1,17 @@
 @testable import AppBundle
+import AppKit
 import Common
 import XCTest
 
 @MainActor
 final class FocusPresentationTest: XCTestCase {
     override func setUp() async throws { setUpWorkspacesForTests() }
+
+    func testBorderClearsTheDimmerOnlyInFocusMode() {
+        let active = FocusedWindowBorderPanel.overlayLevel(inFocusMode: true)
+        XCTAssertEqual(active.rawValue, FocusDimmer.panelLevel.rawValue + 1)
+        XCTAssertEqual(FocusedWindowBorderPanel.overlayLevel(inFocusMode: false), .floating)
+    }
 
     func testBorderFollowsFloatingWindowsAndDragsButWaitsForNewTiles() throws {
         let workspace = globalFocus.workspace

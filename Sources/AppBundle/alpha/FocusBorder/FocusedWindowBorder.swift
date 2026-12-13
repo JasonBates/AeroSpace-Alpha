@@ -39,6 +39,7 @@ final class FocusedWindowBorder {
                 cornerRadius: config.borderCornerRadius(appId: window.app.rawAppBundleId),
                 inset: config.focusedWindowBorderInset,
             ),
+            inFocusMode: FocusMode.shared.isActive,
         )
     }
 

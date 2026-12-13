@@ -26,7 +26,15 @@ final class FocusedWindowBorderPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    @MainActor func show(around windowFrame: CGRect, style: FocusedWindowBorderStyle) {
+    // The dimmer orders its panels to the front on every layout. An already visible
+    // border at the same level would be covered on the next focus change.
+    static func overlayLevel(inFocusMode: Bool) -> NSWindow.Level {
+        inFocusMode ? NSWindow.Level(rawValue: FocusDimmer.panelLevel.rawValue + 1) : .floating
+    }
+
+    @MainActor func show(around windowFrame: CGRect, style: FocusedWindowBorderStyle, inFocusMode: Bool) {
+        let desiredLevel = Self.overlayLevel(inFocusMode: inFocusMode)
+        if level != desiredLevel { level = desiredLevel }
         let frame = style.panelFrame(around: windowFrame)
         if appliedStyle != style || hosting == nil {
             let baseColor = NSColor(argbHex: style.colorHex) ?? .systemGreen
