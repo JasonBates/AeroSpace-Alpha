@@ -16,20 +16,15 @@ struct FocusCommand: Command {
         }
         // todo bug: floating windows break mru
         let floatingWindows = args.floatingAsTiling ? await makeFloatingWindowsSeenAsTiling(workspace: target.workspace) : []
-        let result = _run(target, io)
+        let navigation = FocusNavigation(from: target.workspace, target: args.target)
+        let result = _run(target, io, navigation)
         if args.floatingAsTiling {
             restoreFloatingWindows(floatingWindows: floatingWindows, workspace: target.workspace)
         }
-        if result == .succ, case .direction(let direction) = args.target,
-           target.workspace !== globalFocus.workspace,
-           FocusMode.shared.followsFocus(from: target.workspace, direction: direction)
-        {
-            await FocusMode.shared.syncWithFocus(allowMonitorCrossing: true)
-        }
-        return result
+        return await navigation.finish(result)
     }
 
-    @MainActor private func _run(_ target: LiveFocus, _ io: CmdIo) -> BinaryExitCode {
+    @MainActor private func _run(_ target: LiveFocus, _ io: CmdIo, _ navigation: FocusNavigation) -> BinaryExitCode {
         switch args.target {
             case .direction(let direction):
                 let window = target.windowOrNil
@@ -38,7 +33,7 @@ struct FocusCommand: Command {
                         .findInhabitedLeafWindowRecursive(snappedTo: direction.opposite) else { return .fail(io.err(bugPrompt())) }
                     return .from(bool: windowToFocus.focusWindow())
                 } else {
-                    return hitWorkspaceBoundaries(target, io, args, direction)
+                    return hitWorkspaceBoundaries(target, io, args, direction, navigation)
                 }
             case .windowId(let windowId):
                 if let windowToFocus = Window.get(byId: windowId) {
@@ -79,6 +74,7 @@ struct FocusCommand: Command {
     _ io: CmdIo,
     _ args: FocusCmdArgs,
     _ direction: CardinalDirection,
+    _ navigation: FocusNavigation,
 ) -> BinaryExitCode {
     switch args.boundaries {
         case .workspace:
@@ -95,14 +91,7 @@ struct FocusCommand: Command {
             }
 
             if let targetMonitor = monitors.getOrNil(atIndex: index) {
-                let destination = targetMonitor.visibleWorkspace
-                // Enter from the near edge so walking across displays cannot skip tiles.
-                if FocusMode.shared.followsFocus(from: target.workspace, direction: direction),
-                   let edge = destination.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-                {
-                    return .from(bool: edge.focusWindow())
-                }
-                return .from(bool: destination.focusWorkspace())
+                return .from(bool: navigation.enter(targetMonitor.visibleWorkspace))
             } else {
                 guard let wrapped = monitors.get(wrappingIndex: index) else { return .fail(io.err(bugPrompt("\(index) \(monitors)"))) }
                 return hitAllMonitorsOuterFrameBoundaries(target, io, args, direction, wrapped)

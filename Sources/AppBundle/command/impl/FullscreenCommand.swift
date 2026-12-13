@@ -25,24 +25,8 @@ struct FullscreenCommand: Command {
                     return .succ(io.err(msg))
             }
         }
-        if newState {
-            FocusMode.shared.stopForFullscreen()
-        }
-        window.isFullscreen = newState
-        window.noOuterGapsInFullscreen = args.noOuterGaps
-
-        // Focus on its own workspace
-        window.markAsMostRecentChild()
+        window.setAeroSpaceFullscreen(newState, noOuterGaps: args.noOuterGaps)
         return .succ
-    }
-}
-
-extension Workspace {
-    /// Capture the covering tile before binding changes the most recent window.
-    /// A floating arrival does not change the tiling tree's focus on its own.
-    @MainActor func revealTilesForWindowArrival() {
-        guard isVisible else { return }
-        rootTilingContainer.mostRecentNonEmptyWindowRecursive?.isFullscreen = false
     }
 }
 

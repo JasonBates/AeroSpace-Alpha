@@ -18,12 +18,7 @@ struct MoveCommand: Command {
             return .fail
         }
         let result = await move(currentWindow, in: target.workspace, io)
-        // Reveal the normal layout in the same pass as the horizontal move.
-        // A rejected command must leave fullscreen intact.
-        if result == .succ && args.direction.val.orientation == .h {
-            currentWindow.isFullscreen = false
-        }
-        return result
+        return FullscreenMovement.finish(result, moving: currentWindow, direction: args.direction.val)
     }
 
     @MainActor

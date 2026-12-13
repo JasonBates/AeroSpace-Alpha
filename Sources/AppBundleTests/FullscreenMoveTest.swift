@@ -107,4 +107,65 @@ final class FullscreenMoveTest: XCTestCase {
         XCTAssertFalse(visitor.isFullscreen)
         XCTAssertFalse(resident.isFullscreen)
     }
+
+    func testHorizontalStopAndWrapToSameMonitorRevealOnlyOnSuccess() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(1))
+        let home = globalFocus.workspace
+        let tile = day.open(in: home.rootTilingContainer)
+        try await day.command("focus --window-id \(tile.windowId)")
+        for side in ["left", "right"] {
+            try await day.command("fullscreen on")
+            try await day.command("move --boundaries-action fail " + side, expecting: 2)
+            XCTAssertTrue(tile.isFullscreen)
+            try await day.command("move --boundaries-action stop " + side)
+            XCTAssertFalse(tile.isFullscreen)
+            try await day.command("fullscreen on")
+            try await day.command("move-node-to-monitor " + side, expecting: 2)
+            XCTAssertTrue(tile.isFullscreen)
+            try await day.command("move-node-to-monitor --wrap-around " + side)
+            XCTAssertFalse(tile.isFullscreen)
+            XCTAssertTrue(tile.nodeWorkspace === home)
+        }
+    }
+
+    func testOnlyDirectionalHorizontalAttemptsExitFullscreen() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(1))
+        let tile = day.open(in: globalFocus.workspace.rootTilingContainer)
+        try await day.command("focus --window-id \(tile.windowId)")
+        try await day.command("fullscreen on")
+        for command in ["move --boundaries-action stop down", "move-node-to-monitor --wrap-around up", "move-node-to-monitor main"] {
+            try await day.command(command)
+            XCTAssertTrue(tile.isFullscreen, command)
+        }
+        tile.isMacosFullscreenForTest = true
+        try await day.command("move --fail-if-macos-native-fullscreen right", expecting: 2)
+        XCTAssertTrue(tile.isFullscreen)
+        try await day.command("move --boundaries-action stop right")
+        XCTAssertFalse(tile.isFullscreen)
+        XCTAssertTrue(tile.isMacosFullscreenForTest)
+    }
+
+    func testWorkspaceArrivalOnlyRevealsTheVisibleDestination() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        let home = Workspace.get(byName: "home")
+        let side = Workspace.get(byName: "side")
+        let hidden = Workspace.get(byName: "hidden")
+        XCTAssertTrue(day.monitors[0].setVisibleWorkspace(home))
+        XCTAssertTrue(day.monitors[1].setVisibleWorkspace(side))
+        let visitor = day.open(in: home.floatingWindowsContainer)
+        let tile = day.open(in: side.rootTilingContainer)
+        let parked = day.open(in: hidden.rootTilingContainer)
+        try await day.command("focus --window-id \(visitor.windowId)")
+        try await day.command("fullscreen on --window-id \(tile.windowId)")
+        try await day.command("fullscreen on --window-id \(parked.windowId)")
+        try await day.command("move-node-to-workspace --fail-if-noop --window-id \(tile.windowId) side", expecting: 2)
+        XCTAssertTrue(tile.isFullscreen)
+        try await day.command("move-node-to-workspace hidden")
+        XCTAssertTrue(parked.isFullscreen)
+        XCTAssertTrue(tile.isFullscreen)
+        try await day.command("move-node-to-workspace --window-id \(visitor.windowId) side")
+        XCTAssertTrue(visitor.nodeWorkspace === side)
+        XCTAssertFalse(tile.isFullscreen)
+        XCTAssertTrue(parked.isFullscreen)
+    }
 }
