@@ -82,3 +82,11 @@ private func parsedWithWarningsMsg(configUrl: URL, warningsCount: Int, lines: [S
     let header = "Parsed \(path) with \(warningsCount) warning(s). Feel free to close this window."
     return "\(header)\n\n\(lines.joined(separator: "\n\n"))"
 }
+
+extension Config {
+    /// A reload may remove the current mode. A disabled server must stay disabled.
+    func modeAfterReload(_ activeMode: String?) -> String? {
+        guard let activeMode else { return nil }
+        return modes[activeMode] == nil ? mainModeId : activeMode
+    }
+}

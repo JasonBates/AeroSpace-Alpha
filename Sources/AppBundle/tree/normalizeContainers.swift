@@ -27,6 +27,7 @@ extension TilingContainer {
                     grandChild.bind(to: self, adaptiveWeight: data.adaptiveWeight, index: INDEX_BIND_LAST)
                 }
                 self.copyFrom(child)
+                self.adaptiveLayoutProportionCache = nil
                 for grandChild in mruChildren.reversed() { grandChild.markAsMostRecentChild() }
             }
             for child in children {

@@ -157,3 +157,19 @@ private func shouldApplyAspectRatio(to root: TilingContainer) -> Bool {
     return accordion.children.allSatisfy { $0 is Window }
         && config.applyAspectToAccordion.matches(accordion.orientation)
 }
+
+extension TreeNode {
+    var hasSingleLeafWindowRecursive: Bool {
+        var found = false
+        func visit(_ node: TreeNode) -> Bool {
+            if let window = node as? Window {
+                if window.lifeStatus != .alive { return true }
+                if found { return false }
+                found = true
+                return true
+            }
+            return node.children.allSatisfy { visit($0) }
+        }
+        return visit(self) && found
+    }
+}
