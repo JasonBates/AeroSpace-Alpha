@@ -185,6 +185,11 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
     let notif = notif as String
     Task.startUnstructured { @MainActor in
         if !TrayMenuModel.shared.isEnabled { return }
+        if notif == kAXUIElementDestroyedNotification || notif == kAXFocusedWindowChangedNotification ||
+            notif == kAXMainWindowChangedNotification || notif == kAXWindowMiniaturizedNotification
+        {
+            FocusOverlays.shared.windowMayHaveClosed()
+        }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }
 }

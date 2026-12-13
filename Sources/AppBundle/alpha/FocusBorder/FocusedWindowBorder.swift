@@ -10,6 +10,8 @@ import Common
 @MainActor
 final class FocusedWindowBorder {
     private var panel: FocusedWindowBorderPanel?
+    private var owner: BorderOwner?
+    private var recheck: Task<Void, Never>?
 
     /// Redraw for the current focus and config. Cheap: one WindowServer query, no AX.
     func refresh(level: NSWindow.Level) {
@@ -18,11 +20,16 @@ final class FocusedWindowBorder {
               window.visualWorkspace?.isVisible == true,
               let placement = FocusBorderPlacement(window: window, draggedId: currentlyManipulatedWithMouseWindowId),
               let nativeId = nativeWindowIdForBorder(window),
-              let rect = windowServerFrame(windowId: nativeId),
+              let rect = BorderOwner(id: nativeId, pid: window.app.pid).frame(),
               placement.accepts(rect)
         else {
             hide()
             return
+        }
+        let current = BorderOwner(id: nativeId, pid: window.app.pid)
+        if owner != current {
+            recheck?.cancel()
+            owner = current
         }
         let panel = panel ?? FocusedWindowBorderPanel()
         self.panel = panel
@@ -39,7 +46,25 @@ final class FocusedWindowBorder {
         )
     }
 
+    /// WindowServer may drop a window just before or just after the AX notification.
+    /// Retire only the outline we actually drew. Never wait for another app's AX reads.
+    func validateOwner() {
+        guard let owner else { return }
+        guard owner.frame() != nil else { return hide() }
+        recheck?.cancel()
+        recheck = Task.startUnstructured { @MainActor [weak self] in
+            for delay in [20, 60, 120] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self, self.owner == owner else { return }
+                if owner.frame() == nil { return self.hide() }
+            }
+        }
+    }
+
     func hide() {
+        recheck?.cancel()
+        recheck = nil
+        owner = nil
         panel?.orderOut(nil)
     }
 
@@ -53,13 +78,26 @@ func nativeWindowIdForBorder(_ window: Window) -> UInt32? {
     window.lifeStatus == .alive ? window.nativeWindowId : nil
 }
 
-/// The window's frame as the WindowServer has it, in AeroSpace's top-left-origin coordinates
-private func windowServerFrame(windowId: UInt32) -> Rect? {
-    guard let infos = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]],
-          let info = infos.first,
-          let bounds = info[kCGWindowBounds as String] as? [String: Any],
-          let x = bounds["X"] as? CGFloat, let y = bounds["Y"] as? CGFloat,
-          let width = bounds["Width"] as? CGFloat, let height = bounds["Height"] as? CGFloat
-    else { return nil }
-    return Rect(topLeftX: x, topLeftY: y, width: width, height: height)
+/// A closed window can still have cached bounds. Require the live owner and
+/// on-screen flag both when drawing and when checking a potential closure.
+struct BorderOwner: Equatable {
+    let id: UInt32
+    let pid: pid_t
+
+    func frame() -> Rect? {
+        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]]
+        return frame(from: rows?.first)
+    }
+
+    func frame(from info: [String: Any]?) -> Rect? {
+        guard let info,
+              info[kCGWindowNumber as String] as? UInt32 == id,
+              info[kCGWindowOwnerPID as String] as? pid_t == pid,
+              info[kCGWindowIsOnscreen as String] as? Bool == true,
+              let bounds = info[kCGWindowBounds as String] as? [String: Any],
+              let x = bounds["X"] as? CGFloat, let y = bounds["Y"] as? CGFloat,
+              let width = bounds["Width"] as? CGFloat, let height = bounds["Height"] as? CGFloat,
+              width > 0, height > 0 else { return nil }
+        return Rect(topLeftX: x, topLeftY: y, width: width, height: height)
+    }
 }

@@ -53,8 +53,8 @@ final class ScreenLockRecovery {
 }
 
 /// Capture only existing containers. Lazy accessors could create new ones and change focus.
-private extension FrozenMonitor {
-    @MainActor init(_ monitor: Monitor) {
+extension FrozenMonitor {
+    @MainActor fileprivate init(_ monitor: Monitor) {
         self.topLeftCorner = monitor.info.rect.topLeftCorner
         let container = monitor.children.first as? WorkspacesContainer
         let workspaces = container?.children.filterIsInstance(of: Workspace.self) ?? []
@@ -63,8 +63,8 @@ private extension FrozenMonitor {
     }
 }
 
-private extension FrozenWorkspace {
-    @MainActor init(_ workspace: Workspace) {
+extension FrozenWorkspace {
+    @MainActor fileprivate init(_ workspace: Workspace) {
         name = workspace.name
         mostRecentWindowId = workspace.mostRecentWindowRecursive?.windowId
         let children = workspace.children

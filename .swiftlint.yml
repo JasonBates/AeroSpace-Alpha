@@ -56,7 +56,7 @@ custom_rules:
   alpha_border_ownership:
     included: 'Sources/AppBundle/'
     excluded: 'Sources/AppBundle/alpha/(FocusOverlays\.swift|FocusBorder/)'
-    regex: '\bFocusedWindowBorder(Panel|View)?\b'
+    regex: '\b(FocusedWindowBorder(Panel|View)?|BorderOwner)\b'
     match_kinds: [identifier, typeidentifier]
     message: "Use FocusOverlays for border presentation."
     severity: error
@@ -96,4 +96,40 @@ custom_rules:
     regex: '\bisFullscreen(?=\s*=(?!=))'
     match_kinds: [identifier, typeidentifier]
     message: "Use the shared fullscreen movement policy."
+    severity: error
+  alpha_platform_identity:
+    included: 'Sources/AppBundle/tree/(MacApp|MacWindow)\.swift$'
+    regex: '\b(BiDictionary|WindowEnumerationState|canRemapNativeTabWindow|remapNativeTabWindow|nativeTabFingerprintsMatch|LaunchWindowObservation|readForInitialWindowRegistration|prevUnhiddenProportionalPositionInsideWorkspaceRect|parkingPoint)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Keep native identity, registration and parking policy in the platform adapters."
+    severity: error
+  alpha_recovery_ownership:
+    included: 'Sources/AppBundle/(normalizeLayoutReason|tree/Monitor|tree/frozen/closedWindowsCache)\.swift$'
+    regex: '\b(MacosNativeFullscreenRestorePoint|FlattenedParentRestorePoint|AbsorbedRootChildRestorePoint|macosNativeFullscreenRestorePointKey|macosMinimizedFromWorkspaceKey|pendingReturns|homeMonitorPointToVisibleWorkspaceName|workspaceNameToHomeMonitorPoint|outerChildWeightEdits)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Keep saved state and restoration decisions in Alpha recovery."
+    severity: error
+  alpha_refresh_ownership:
+    included: 'Sources/AppBundle/layout/refresh\.swift$'
+    regex: '\b(RefreshRetryState|refreshRetryTimer|HideCornerCovers|HideCornerCoverSpot|hideCornerCoverRect|hideSpots|hideInCorner)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Delegate retry scheduling and hidden workspace placement."
+    severity: error
+  alpha_layout_traversal:
+    included: 'Sources/AppBundle/layout/layoutRecursive\.swift$'
+    regex: '\b(AdaptiveLayoutProportionCache|adaptiveLayoutProportionCache|tileAllocation|accordionRegions|FocusMode|setAxFrame|PlannedTile)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Keep traversal separate from allocation, window overrides and native writes."
+    severity: error
+  alpha_resize_session:
+    included: 'Sources/AppBundle/mouse/resizeWithMouse\.swift$'
+    regex: '\b(ResizeGesture|invalidatedWindowId|FocusMode|resizeWithMouseTask)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Keep gesture state in the mouse session."
+    severity: error
+  alpha_floating_movement:
+    included: 'Sources/AppBundle/alpha/Navigation/FloatingMovement\.swift$'
+    regex: '\b(AppKit|Window|NSWindow|globalUnsortedMonitorInfos|globalFocus|mainMonitorInfo|monitorApproximation|getAxRect|setAxFrame|moveWindowToMonitor)\b'
+    match_kinds: [identifier, typeidentifier]
+    message: "Calculate movement from the given display snapshot without native reads or writes."
     severity: error

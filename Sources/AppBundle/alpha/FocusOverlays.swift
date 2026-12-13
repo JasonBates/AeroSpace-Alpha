@@ -17,6 +17,7 @@ final class FocusOverlays {
         case hideBackdrop
         case refreshBorder(NSWindow.Level)
         case resetBorderLevel(NSWindow.Level)
+        case validateOwner
         case hideBorder
     }
 
@@ -36,6 +37,7 @@ final class FocusOverlays {
                 case .hideBackdrop: dimmer.hide()
                 case .refreshBorder(let level): border.refresh(level: level)
                 case .resetBorderLevel(let level): border.setLevel(level)
+                case .validateOwner: border.validateOwner()
                 case .hideBorder: border.hide()
             }
         }
@@ -43,6 +45,11 @@ final class FocusOverlays {
 
     init(render: @escaping (Update) -> Void) {
         self.render = render
+    }
+
+    /// Only validate the current border. The next layout still owns focus and dimming.
+    func windowMayHaveClosed() {
+        render(.validateOwner)
     }
 
     func refreshAfterLayout() {
