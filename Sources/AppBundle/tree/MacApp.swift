@@ -269,6 +269,9 @@ final class MacApp: AbstractApp {
         let prior = windowIdentity.beforeRead
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp] job -> NativeWindowIdentity.Snapshot in
+                // Sample the button once, before enumerating. The main actor reads it again only after this
+                // closure returns, and the user may have released it by then. See WindowEnumerationState.record
+                let isMouseButtonDown = isLeftMouseButtonDown
                 var tracked = prior.retainingWindows(windows.threadGuarded)
                 let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
                     ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
@@ -303,7 +306,7 @@ final class MacApp: AbstractApp {
                 if !unresponsive {
                     fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
                         try job.checkCancellation()
-                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job).map { _ in () }
+                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job, isMouseButtonDown: isMouseButtonDown).map { _ in () }
                     }
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
@@ -320,23 +323,63 @@ final class MacApp: AbstractApp {
                     previous: prior.statuses,
                     unresponsive: unresponsive,
                     locked: locked,
+                    isMouseButtonDown: isMouseButtonDown,
                 )
                 return NativeWindowIdentity.Snapshot(
                     statuses: observation.statuses,
                     read: observation.read,
                     fingerprints: tracked.mapValues(\.fingerprint),
                     fingerprintPending: fingerprintPending,
+                    isMouseButtonDown: isMouseButtonDown,
+                    enumerated: observation.read == .complete ? liveWindowIds : nil,
                 )
             }
         windowsCount = snapshot.statuses.count
         for id in snapshot.fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
         let snapshotResult = windowIdentity.reconcile(
             snapshot, after: prior,
-            nativeTabs: experimentalNativeTabs, mouseDown: isLeftMouseButtonDown, locked: locked,
+            // A snapshot enumerated with the button down lacks the replacement of a clicked tab, whose registration
+            // is deferred. Taking it as the tab baseline after a release would hide the old tab without a remap, and
+            // the replacement would be registered as a new window on the focused workspace, possibly on another monitor
+            nativeTabs: experimentalNativeTabs, mouseDown: snapshot.isMouseButtonDown || isLeftMouseButtonDown, locked: locked,
+            recentClick: hadRecentLeftClick,
             pendingWrites: setFrameJobs.keys, cancelFrameWrite: cancelFrameWrite,
         )
         launchPlacementSnapshot = snapshotResult
+        try await placeWindowsChangedByPress(snapshot)
         return snapshotResult
+    }
+
+    private var windowsChangedByPress = WindowsChangedByPress()
+    /// Windows a press made macOS show, show again or create (see WindowsChangedByPress), until handled
+    private var nativeIdsToPlaceWhereShown: Set<UInt32> = []
+
+    /// A new window that a press created, e.g. a tab dragged out of its window, goes where macOS shows it
+    @MainActor func shouldPlaceWhereShown(_ windowId: OpaqueWindowId) -> Bool {
+        nativeWindowId(of: windowId).map { nativeIdsToPlaceWhereShown.contains($0) } == true
+    }
+
+    /// Dragging a tab out of a window or into another one makes macOS move windows itself, possibly to another
+    /// monitor. Put them where macOS shows them, or the next layout pulls them back. Runs after the native tab
+    /// reconciliation, which may have given a shown tab the logical window of the tab it replaced
+    @MainActor private func placeWindowsChangedByPress(_ snapshot: NativeWindowIdentity.Snapshot) async throws {
+        guard let enumerated = snapshot.enumerated else { return }
+        let changed = windowsChangedByPress.observe(
+            enumerated: enumerated,
+            isMouseButtonDown: snapshot.isMouseButtonDown,
+            hadRecentClick: hadRecentLeftClick,
+        )
+        // Kept until handled: the burst of events after a release cancels refreshes, and a new window (a torn-off
+        // tab) is often registered by a later refresh than the one that saw it appear
+        nativeIdsToPlaceWhereShown.formUnion(changed)
+        nativeIdsToPlaceWhereShown.formIntersection(enumerated)
+        if snapshot.isMouseButtonDown { return }
+        for nativeId in nativeIdsToPlaceWhereShown {
+            // Not registered yet: InitialWindowRegistration places it (shouldPlaceWhereShown)
+            guard let windowId = opaqueWindowId(of: nativeId), let window = MacWindow.allWindowsMap[windowId] else { continue }
+            try await window.bindToMonitorWhereShown()
+            nativeIdsToPlaceWhereShown.remove(nativeId)
+        }
     }
 
     /// Reuse the upstream enumeration and native-tab reconciliation; never infer logical IDs here.
@@ -515,12 +558,13 @@ extension [UInt32: AxWindow] {
         _ axWindow: AXUIElement,
         _ pid: pid_t,
         _ job: RunLoopJob,
+        isMouseButtonDown: Bool = isLeftMouseButtonDown,
     ) throws -> ResOrTimeout<AxWindow?> {
         if let existing = self[id] { return .succ(existing) }
         // Delay new window detection if mouse is down
         // It helps with apps that allow dragging their tabs out to create new windows
         // https://github.com/nikitabobko/AeroSpace/issues/1001
-        if isLeftMouseButtonDown { return .succ(nil) }
+        if isMouseButtonDown { return .succ(nil) }
 
         let window = try AxWindow.new(windowId: id, axWindow, pid, job)
         if case .succ(let window?) = window { self[id] = window }

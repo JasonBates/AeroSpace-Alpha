@@ -50,6 +50,7 @@ enum WindowListRead {
         previous: [UInt32: WindowLifeStatus],
         unresponsive: Bool,
         locked: Bool,
+        isMouseButtonDown: Bool = false,
     ) -> (statuses: [UInt32: WindowLifeStatus], read: WindowListRead) {
         let read: WindowListRead = if unresponsive {
             .timedOut
@@ -59,7 +60,15 @@ enum WindowListRead {
             .complete
         }
         let statuses = tracked.associate { id in
-            retainedWindowLifeStatus(previously: previous[id], isEnumerated: enumerated?.contains(id) == true, incomplete: read != .complete)
+            retainedWindowLifeStatus(
+                previously: previous[id],
+                isEnumerated: enumerated?.contains(id) == true,
+                // While the button is down, the window that replaces a clicked native tab is not registered yet.
+                // Hiding the old tab now would give its focus and tiling slot to another window before the swap
+                // can be recognised on mouse-up
+                incomplete: read != .complete || isMouseButtonDown,
+                isMouseButtonDown: isMouseButtonDown,
+            )
         }
         return (statuses, read)
     }
@@ -174,6 +183,18 @@ func canRemapNativeTabWindow(source: Window?, destination: Window?) -> Bool {
     return source.isBound && (source.parent is TilingContainer || source.parent is FloatingWindowsContainer)
 }
 
+/// Gives a native tab that is shown in place of another the hidden tab's tree slot (and workspace). Both are
+/// tabs of one group, which is one window on screen, so the group stays where it was
+@MainActor
+@discardableResult
+func swapIntoShownTabSlot(shown: Window, hidden: Window) -> Bool {
+    guard shown !== hidden,
+          canRemapNativeTabWindow(source: shown, destination: nil),
+          canRemapNativeTabWindow(source: hidden, destination: nil) else { return false }
+    swapWindows(mruDominant: shown, hidden)
+    return true
+}
+
 func shouldRegisterFocusedWindow(lifeStatus: WindowLifeStatus?, incomplete: Bool) -> Bool {
     !incomplete && lifeStatus == .alive
 }
@@ -194,8 +215,37 @@ func remapNativeTabWindow(
     return logicalId
 }
 
-func retainedWindowLifeStatus(previously: WindowLifeStatus?, isEnumerated: Bool, incomplete: Bool) -> WindowLifeStatus {
-    if isEnumerated { return .alive }
+/// Whether a left button press changed which of an app's windows are listed: a tab clicked, dragged out of its
+/// window or into another one, or Window > Merge All Windows. macOS moves windows by itself then, possibly to
+/// another monitor, and a merged window can stay listed while it is moved into the group. A tab being dragged
+/// stops being listed until it is dropped.
+struct WindowsChangedByPress {
+    /// Listed by the last enumeration with the button up
+    private var listedBeforePress: Set<UInt32> = []
+    private var unlistedDuringPress: Set<UInt32> = []
+
+    /// Returns the windows to place where shown: every window listed now, when the list changed with the button
+    /// up during or just after a click (an app can take a moment to merge its windows), or a window stopped being
+    /// listed during the press (a dragged tab)
+    mutating func observe(enumerated: Set<UInt32>, isMouseButtonDown: Bool, hadRecentClick: Bool) -> Set<UInt32> {
+        if isMouseButtonDown {
+            unlistedDuringPress.formUnion(listedBeforePress.subtracting(enumerated))
+            return []
+        }
+        defer {
+            listedBeforePress = enumerated
+            unlistedDuringPress = []
+        }
+        let draggedTab = !unlistedDuringPress.isEmpty
+        return draggedTab || (hadRecentClick && enumerated != listedBeforePress) ? enumerated : []
+    }
+}
+
+/// isMouseButtonDown: a hidden window listed again is the native tab being pressed. It stays hidden until the
+/// release: if it belongs to a window merged in from another monitor, showing it now would lay the whole tab
+/// group out on that monitor mid-press
+func retainedWindowLifeStatus(previously: WindowLifeStatus?, isEnumerated: Bool, incomplete: Bool, isMouseButtonDown: Bool = false) -> WindowLifeStatus {
+    if isEnumerated { return isMouseButtonDown && previously == .invisible ? .invisible : .alive }
     return incomplete ? previously ?? .invisible : .invisible
 }
 

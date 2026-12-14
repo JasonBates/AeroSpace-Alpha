@@ -19,9 +19,14 @@ struct InitialWindowRegistration {
         let nativeIdBeforeReads = macApp.nativeWindowId(of: windowId)
         let platform = MacWindowOperations(app: macApp, windowId: windowId)
         let rect = try await platform.getAxRect(.cancellable)
-        let fallbackWorkspace = isStartup
-            ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-            : globalFocus.workspace
+        let fallbackWorkspace: Workspace = if isStartup {
+            (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
+        } else if let rect, macApp.shouldPlaceWhereShown(windowId) {
+            // A window created by a press (a tab dragged out of its window) goes where it was dropped, not to the focus
+            rect.center.monitorApproximation.visibleWorkspace
+        } else {
+            globalFocus.workspace
+        }
         let windowLevel = try await macApp.getWindowLevel(windowId, .cancellable)
         guard case .succ(let reads) = try await readForInitialWindowRegistration(
             hasLaunchRequest: launchToken != nil,
