@@ -37,8 +37,8 @@ final class AxTimeoutTest: XCTestCase {
     /// Before the series, a timed out AXSubrole read made a normal window a dialog, floated for good
     func testStandardWindowWhoseSubroleReadTimesOutIsNotTakenForDialog() {
         var window = standardWindow()
-        assertEquals(window.isDialogHeuristic(nil, .normalWindow), .succ(false))
-        assertEquals(window.getWindowType(axApp: app(focusing: window), nil, .regular, .normalWindow), .succ(.window))
+        assertEquals(window.isDialogHeuristic(nil, .normalWindow), .res(false))
+        assertEquals(window.getWindowType(axApp: app(focusing: window), nil, .regular, .normalWindow), .res(.window))
 
         window.timedOut = [Ax.subroleAttr.key]
         assertEquals(window.isDialogHeuristic(nil, .normalWindow), .timeout)
@@ -55,7 +55,7 @@ final class AxTimeoutTest: XCTestCase {
         window.values[Ax.closeButtonAttr.key] = FakeAxElement(values: [Ax.enabledAttr.key: true])
         assertEquals(window.isDialogHeuristic(.ghostty, .normalWindow), .timeout)
         window.values[Ax.fullscreenButtonAttr.key] = FakeAxElement(values: [Ax.enabledAttr.key: true])
-        assertEquals(window.isDialogHeuristic(.ghostty, .normalWindow), .succ(false))
+        assertEquals(window.isDialogHeuristic(.ghostty, .normalWindow), .res(false))
     }
 
     /// Upstream ee90359d (AX timeout 5/n): the native tab fingerprint is read once and kept, so it must be complete
@@ -63,7 +63,7 @@ final class AxTimeoutTest: XCTestCase {
         let window = standardWindow()
         assertEquals(
             axNativeTabGroupFingerprint(of: window),
-            .succ(AxNativeTabGroupFingerprint(axSubrole: kAXStandardWindowSubrole, hasCloseButton: true, hasFullscreenButton: true, hasMinimizeButton: true)),
+            .res(AxNativeTabGroupFingerprint(axSubrole: kAXStandardWindowSubrole, hasCloseButton: true, hasFullscreenButton: true, hasMinimizeButton: true)),
         )
         for key in [Ax.subroleAttr.key, Ax.closeButtonAttr.key, Ax.fullscreenButtonAttr.key, Ax.minimizeButtonAttr.key] {
             var timingOut = window
@@ -73,48 +73,53 @@ final class AxTimeoutTest: XCTestCase {
         // Missing attributes are a real answer: an overlay without buttons
         assertEquals(
             axNativeTabGroupFingerprint(of: FakeAxElement()),
-            .succ(AxNativeTabGroupFingerprint(axSubrole: "", hasCloseButton: false, hasFullscreenButton: false, hasMinimizeButton: false)),
+            .res(AxNativeTabGroupFingerprint(axSubrole: "", hasCloseButton: false, hasFullscreenButton: false, hasMinimizeButton: false)),
         )
+    }
+
+    func testMissingSubroleDoesNotHideLaterButtonTimeout() {
+        let window = FakeAxElement(timedOut: [Ax.minimizeButtonAttr.key])
+        assertEquals(axNativeTabGroupFingerprint(of: window), .timeout)
     }
 
     /// The window list and the focused window are decoded by reading the window id of each element. A timeout
     /// there must not turn into "not a window": the list would look complete without that window
     func testWindowListWithATimedOutElementIsIncompleteNotShorter() {
-        let ids: [String: AxResult<CGWindowID>] = ["a": .succ(1), "desktop": .fail, "slow": .timeout, "b": .succ(2)]
-        let windowId: (String) -> AxResult<CGWindowID> = { ids[$0]! }
+        let ids: [String: ResOrTimeout<CGWindowID?>] = ["a": .res(1), "desktop": .res(nil), "slow": .timeout, "b": .res(2)]
+        let windowId: (String) -> ResOrTimeout<CGWindowID?> = { ids[$0]! }
         assertEquals(decodeAxWindowList(["a", "desktop", "b"], windowId: windowId).valueOrNilIfTimeout?.map(\.windowId), [1, 2])
         XCTAssertNil(decodeAxWindowList(["a", "slow", "b"], windowId: windowId).valueOrNilIfTimeout)
         XCTAssertNil(decodeAxWindowList(["slow"], windowId: windowId).valueOrNilIfTimeout)
     }
 
     func testFocusedElementWhoseWindowIdTimedOutIsNotNoFocusedWindow() {
-        assertEquals(decodeAxWindow("a", windowId: { _ in .succ(7) }).valueOrNilIfTimeout??.windowId, 7)
-        XCTAssertTrue(decodeAxWindow("desktop", windowId: { _ in .fail }).valueOrNilIfTimeout.map { $0 == nil } == true)
+        assertEquals(decodeAxWindow("a", windowId: { _ in .res(7) }).valueOrNilIfTimeout??.windowId, 7)
+        XCTAssertTrue(decodeAxWindow("desktop", windowId: { _ in .res(nil) }).valueOrNilIfTimeout.map { $0 == nil } == true)
         XCTAssertTrue(decodeAxWindow("slow", windowId: { _ in .timeout }).valueOrNilIfTimeout == nil)
     }
 
     func testTimeoutOfTheDecoderIsATimeoutOfTheRead() {
-        assertEquals(AxResult<ResOrTimeout<Int>>.succ(.succ(1)).flattened().valueOrNil, 1)
-        assertEquals(AxResult<ResOrTimeout<Int>>.succ(.timeout).flattened().asResOrTimeout, .timeout)
-        assertEquals(AxResult<ResOrTimeout<Int>>.timeout.flattened().asResOrTimeout, .timeout)
-        assertEquals(AxResult<ResOrTimeout<Int>>.fail.flattened().asResOrTimeout, .succ(nil))
+        assertEquals(ResOrTimeout<ResOrTimeout<Int>?>.res(.res(1)).flattened().valueOrNil(), 1)
+        assertEquals(ResOrTimeout<ResOrTimeout<Int>?>.res(.timeout).flattened(), .timeout)
+        assertEquals(ResOrTimeout<ResOrTimeout<Int>?>.timeout.flattened(), .timeout)
+        assertEquals(ResOrTimeout<ResOrTimeout<Int>?>.res(nil).flattened(), .res(nil))
     }
 
     func testMissingAttributeIsAnAnswerButTimeoutIsNot() {
-        assertEquals(AxResult<Int>.succ(1).asResOrTimeout, .succ(1))
-        assertEquals(AxResult<Int>.fail.asResOrTimeout, .succ(nil))
-        assertEquals(AxResult<Int>.timeout.asResOrTimeout, .timeout)
-        assertEquals(AxResult<Int>.timeout.valueOrNil, nil)
+        assertEquals(ResOrTimeout<Int?>.res(1).valueOrNil(), 1)
+        assertEquals(ResOrTimeout<Int?>(.noValue), .res(nil))
+        assertEquals(ResOrTimeout<Int?>(.cannotComplete), .timeout)
+        assertEquals(ResOrTimeout<Int?>.timeout.valueOrNil(), nil)
     }
 
     func testOrAndAndShortCircuitAndKeepTimeouts() {
         let unreachable: () -> ResOrTimeout<Bool> = { XCTFail("Must not be evaluated"); return .timeout }
-        assertEquals(ResOrTimeout.succ(true).or(unreachable), .succ(true))
-        assertEquals(ResOrTimeout.succ(false).and(unreachable), .succ(false))
+        assertEquals(ResOrTimeout.res(true).or(unreachable), .res(true))
+        assertEquals(ResOrTimeout.res(false).and(unreachable), .res(false))
         assertEquals(ResOrTimeout<Bool>.timeout.or(unreachable), .timeout)
         assertEquals(ResOrTimeout<Bool>.timeout.and(unreachable), .timeout)
-        assertEquals(ResOrTimeout.succ(false).or { .timeout }, .timeout)
-        assertEquals(ResOrTimeout.succ(true).and { .succ(false) }, .succ(false))
+        assertEquals(ResOrTimeout.res(false).or { .timeout }, .timeout)
+        assertEquals(ResOrTimeout.res(true).and { .res(false) }, .res(false))
     }
 }
 
@@ -132,11 +137,11 @@ private struct TimingOutAxElement: AxUiElementMock {
     let base: [String: Json]
     let timedOutKey: String
 
-    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
+    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> ResOrTimeout<Attr.T?> {
         attr.key == timedOutKey ? .timeout : base.getIndividual(attr)
     }
 
-    func containingNativeWindowId() -> AxResult<CGWindowID> {
+    func containingNativeWindowId() -> ResOrTimeout<CGWindowID?> {
         timedOutKey == containingNativeWindowIdKey ? .timeout : base.containingNativeWindowId()
     }
 }
@@ -147,14 +152,14 @@ private struct FakeAxElement: AxUiElementMock {
     var timedOut: Set<String> = []
     var windowId: CGWindowID = 1
 
-    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
+    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> ResOrTimeout<Attr.T?> {
         if timedOut.contains(attr.key) { return .timeout }
-        guard let value = values[attr.key] else { return .fail }
-        return .succ(value as! Attr.T)
+        guard let value = values[attr.key] else { return .res(nil) }
+        return .res((value as! Attr.T))
     }
 
-    func containingNativeWindowId() -> AxResult<CGWindowID> {
-        timedOut.contains(containingNativeWindowIdKey) ? .timeout : .succ(windowId)
+    func containingNativeWindowId() -> ResOrTimeout<CGWindowID?> {
+        timedOut.contains(containingNativeWindowIdKey) ? .timeout : .res(windowId)
     }
 }
 

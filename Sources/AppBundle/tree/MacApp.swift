@@ -113,19 +113,20 @@ final class MacApp: AbstractApp {
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
         let focused = try await thread?.runInLoop(cm) { [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
-            switch axApp.threadGuarded.getIndividual(Ax.focusedWindowReportingTimeoutsAttr).flattened() {
-                case .succ(let focused?):
+            let read = axApp.threadGuarded.getIndividual(Ax.focusedWindowReportingTimeoutsAttr)
+            return switch read.flatMap({ $0 ?? .res(nil) }) {
+                case .res(let focused?):
                     try windows.threadGuarded.getOrRegisterAxWindow(windowId: focused.windowId, focused.ax, pid, job).map { $0?.windowId }
-                case .succ(nil), .fail: .succ(nil)
+                case .res(nil): .res(nil)
                 case .timeout: .timeout
             }
         }
         let nativeWindowId: UInt32
         switch focused {
-            case .succ(let id?): nativeWindowId = id
-            case .succ(nil), nil:
+            case .res(let id?): nativeWindowId = id
+            case .res(nil), nil:
                 windowIdentity.recordFocus(nil)
-                return .succ(nil)
+                return .res(nil)
             case .timeout: return .timeout
         }
         windowIdentity.recordFocus(nativeWindowId)
@@ -134,15 +135,15 @@ final class MacApp: AbstractApp {
         let result = try await refreshAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         reconcileKnownWindows(result)
         if result.shouldRetry { scheduleEnumerationRetry(.app(pid)) }
-        guard let windowId = opaqueWindowId(of: nativeWindowId) else { return .succ(nil) }
+        guard let windowId = opaqueWindowId(of: nativeWindowId) else { return .res(nil) }
         // AXFocusedWindow can report a new tab one refresh before AXWindows. Delay its first
         // registration until it is enumerated, so the next complete refresh can remap it atomically.
         guard shouldRegisterFocusedWindow(lifeStatus: result.windows[windowId], incomplete: result.incomplete) else {
-            return .succ(MacWindow.allWindowsMap[windowId])
+            return .res(MacWindow.allWindowsMap[windowId])
         }
         // getOrRegister returns nil only when it defers the registration to a later refresh
         guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { return .timeout }
-        return .succ(window)
+        return .res(window)
     }
 
     /// nil if the count is unknown: the app didn't answer, or one of its windows didn't. Ax.windowsAttr drops
@@ -160,7 +161,7 @@ final class MacApp: AbstractApp {
         until deadline: DispatchTime,
         _ body: @Sendable @escaping (AXUIElement, AXUIElement, RunLoopJob) throws -> T?,
     ) -> ResOrTimeout<T?> {
-        guard let thread, let nativeId = windowIdentity.nativeId(of: windowId) else { return .succ(nil) }
+        guard let thread, let nativeId = windowIdentity.nativeId(of: windowId) else { return .res(nil) }
         guard DispatchTime.now() < deadline else { return .timeout }
         let expires = min(deadline, DispatchTime.now() + .milliseconds(500))
         let future = CompletableFuture<T?>()
@@ -169,25 +170,25 @@ final class MacApp: AbstractApp {
             future.complete(try? windows.threadGuarded[nativeId].flatMap { try body($0.ax, axApp.threadGuarded, job) })
         }
         guard let result = future.blockingGet(until: expires) else { return .timeout }
-        return .succ(result)
+        return .res(result)
     }
 
     func isWindowHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
             window.isWindowHeuristic(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
-        } ?? .succ(false)
+        } ?? .res(false)
     }
 
     func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
             window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
-        } ?? .succ(.window)
+        } ?? .res(.window)
     }
 
     func isDialogHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
         try await withWindow(windowId, cm) { [appId] window, job in
             window.isDialogHeuristic(appId, windowLevel)
-        } ?? .succ(false)
+        } ?? .res(false)
     }
 
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
@@ -270,10 +271,10 @@ final class MacApp: AbstractApp {
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp] job -> NativeWindowIdentity.Snapshot in
                 var tracked = prior.retainingWindows(windows.threadGuarded)
-                let axWindowsResult: AxResult<[WindowIdAndAxUiElement]> = requireCompleteEnumeration
+                let axWindowsResult: ResOrTimeout<[WindowIdAndAxUiElement]?> = requireCompleteEnumeration
                     ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
                     : axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr).flattened()
-                let axWindows = axWindowsResult.valueOrNil
+                let axWindows = axWindowsResult.valueOrNil()
                 // The normal refresh tolerates unavailable AX attributes. A launch baseline must
                 // distinguish a successful empty array from an unreadable/failed enumeration.
                 if requireCompleteEnumeration && axWindows == nil {
@@ -463,13 +464,14 @@ struct AxNativeTabGroupFingerprint: Equatable, Sendable {
 func axNativeTabGroupFingerprint(of ax: AxUiElementMock) -> ResOrTimeout<AxNativeTabGroupFingerprint> {
     let (role, close, fullscreen, minimize) = ax.getMultiple(
         Ax.subroleAttr, Ax.closeButtonAttr, Ax.fullscreenButtonAttr, Ax.minimizeButtonAttr,
+        stopOnError: false,
     )
-    guard case .succ(let subrole) = role.asResOrTimeout,
-          case .succ(let closeButton) = close.asResOrTimeout,
-          case .succ(let fullscreenButton) = fullscreen.asResOrTimeout,
-          case .succ(let minimizeButton) = minimize.asResOrTimeout
+    guard case .res(let subrole) = role,
+          case .res(let closeButton) = close,
+          case .res(let fullscreenButton) = fullscreen,
+          case .res(let minimizeButton) = minimize
     else { return .timeout }
-    return .succ(AxNativeTabGroupFingerprint(
+    return .res(AxNativeTabGroupFingerprint(
         axSubrole: subrole ?? "",
         hasCloseButton: closeButton != nil,
         hasFullscreenButton: fullscreenButton != nil,
@@ -492,23 +494,23 @@ private final class AxWindow {
         self.axSubscriptions = axSubscriptions
     }
 
-    /// `.timeout` if the fingerprint couldn't be read in time; `.succ(nil)` if the window can't be subscribed to
+    /// `.timeout` if the fingerprint couldn't be read in time; `.res(nil)` if the window can't be subscribed to
     static func new(windowId: UInt32, _ ax: AXUIElement, _ pid: pid_t, _ job: RunLoopJob) throws -> ResOrTimeout<AxWindow?> {
         // Before subscribing, so that a timeout doesn't create subscriptions only to drop them
-        guard case .succ(let fingerprint) = axNativeTabGroupFingerprint(of: ax) else { return .timeout }
+        guard case .res(let fingerprint) = axNativeTabGroupFingerprint(of: ax) else { return .timeout }
         let handlers: HandlerToNotifKeyMapping = unsafe [
             (refreshObs, [kAXUIElementDestroyedNotification, kAXWindowDeminiaturizedNotification, kAXWindowMiniaturizedNotification]),
             (movedObs, [kAXMovedNotification]),
             (resizedObs, [kAXResizedNotification]),
         ]
         let subscriptions = try unsafe AxSubscription.bulkSubscribe(pid, ax, job, handlers)
-        if subscriptions.isEmpty { return .succ(nil) }
-        return .succ(AxWindow(windowId: windowId, ax, fingerprint, subscriptions))
+        if subscriptions.isEmpty { return .res(nil) }
+        return .res(AxWindow(windowId: windowId, ax, fingerprint, subscriptions))
     }
 }
 
 extension [UInt32: AxWindow] {
-    /// `.succ(nil)` while the mouse is down or if the window can't be subscribed to. `.timeout` if the app didn't
+    /// `.res(nil)` while the mouse is down or if the window can't be subscribed to. `.timeout` if the app didn't
     /// answer in time: unlike the other two, the refresh is then incomplete
     fileprivate mutating func getOrRegisterAxWindow(
         windowId id: UInt32,
@@ -516,14 +518,14 @@ extension [UInt32: AxWindow] {
         _ pid: pid_t,
         _ job: RunLoopJob,
     ) throws -> ResOrTimeout<AxWindow?> {
-        if let existing = self[id] { return .succ(existing) }
+        if let existing = self[id] { return .res(existing) }
         // Delay new window detection if mouse is down
         // It helps with apps that allow dragging their tabs out to create new windows
         // https://github.com/nikitabobko/AeroSpace/issues/1001
-        if isLeftMouseButtonDown { return .succ(nil) }
+        if isLeftMouseButtonDown { return .res(nil) }
 
         let window = try AxWindow.new(windowId: id, axWindow, pid, job)
-        if case .succ(let window?) = window { self[id] = window }
+        if case .res(let window?) = window { self[id] = window }
         return window
     }
 }

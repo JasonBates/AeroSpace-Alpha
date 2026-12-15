@@ -82,10 +82,10 @@ extension MacWindowOperations {
 
 private func readFrame(_ window: AXUIElement, _ job: RunLoopJob) throws -> (rect: Rect?, outcome: WindowOperationOutcome) {
     try job.checkCancellation()
-    let (position, dimensions) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
+    let (position, dimensions) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr, stopOnError: true)
     if case .timeout = position { return (nil, .timeout) }
     if case .timeout = dimensions { return (nil, .timeout) }
-    guard let point = position.valueOrNil, let size = dimensions.valueOrNil else { return (nil, .missing) }
+    guard let point = position.valueOrNil(), let size = dimensions.valueOrNil() else { return (nil, .missing) }
     return (Rect(topLeftX: point.x, topLeftY: point.y, width: size.width, height: size.height), .observed)
 }
 

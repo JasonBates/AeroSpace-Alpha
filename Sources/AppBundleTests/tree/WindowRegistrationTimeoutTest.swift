@@ -8,38 +8,38 @@ import XCTest
 final class WindowRegistrationTimeoutTest: XCTestCase {
     func testTimedOutWindowTypeDefersRegistrationWithoutFurtherReads() async throws {
         var reads: [String] = []
-        let result = try await read(hasLaunchRequest: true, windowType: .timeout, isMinimized: .succ(false), isFullscreen: .succ(false), log: &reads)
+        let result = try await read(hasLaunchRequest: true, windowType: .timeout, isMinimized: .res(false), isFullscreen: .res(false), log: &reads)
         assertEquals(result, .timeout)
         assertEquals(reads, ["type"])
     }
 
     func testWithoutALaunchRequestOnlyTheWindowTypeIsRead() async throws {
         var reads: [String] = []
-        let result = try await read(hasLaunchRequest: false, windowType: .succ(.dialog), isMinimized: .timeout, isFullscreen: .timeout, log: &reads)
-        assertEquals(result, .succ(InitialWindowRegistrationReads(windowType: .dialog, isMinimized: nil, isFullscreen: nil)))
+        let result = try await read(hasLaunchRequest: false, windowType: .res(.dialog), isMinimized: .timeout, isFullscreen: .timeout, log: &reads)
+        assertEquals(result, .res(InitialWindowRegistrationReads(windowType: .dialog, isMinimized: nil, isFullscreen: nil)))
         assertEquals(reads, ["type"])
     }
 
     /// A timed out state read made the launched window ineligible, and it was registered on the fallback workspace
     func testTimedOutStateOfALaunchedWindowDefersRegistration() async throws {
         var reads: [String] = []
-        assertEquals(try await read(hasLaunchRequest: true, windowType: .succ(.window), isMinimized: .timeout, isFullscreen: .succ(false), log: &reads), .timeout)
+        assertEquals(try await read(hasLaunchRequest: true, windowType: .res(.window), isMinimized: .timeout, isFullscreen: .res(false), log: &reads), .timeout)
         assertEquals(reads, ["type", "minimized"])
         reads = []
-        assertEquals(try await read(hasLaunchRequest: true, windowType: .succ(.window), isMinimized: .succ(false), isFullscreen: .timeout, log: &reads), .timeout)
+        assertEquals(try await read(hasLaunchRequest: true, windowType: .res(.window), isMinimized: .res(false), isFullscreen: .timeout, log: &reads), .timeout)
         assertEquals(reads, ["type", "minimized", "fullscreen"])
     }
 
     func testLaunchedWindowIsRegisteredWithItsStates() async throws {
         var reads: [String] = []
-        let result = try await read(hasLaunchRequest: true, windowType: .succ(.window), isMinimized: .succ(false), isFullscreen: .succ(nil), log: &reads)
+        let result = try await read(hasLaunchRequest: true, windowType: .res(.window), isMinimized: .res(false), isFullscreen: .res(nil), log: &reads)
         // An unreadable attribute is an answer: the launch placement then declines, as before the series
-        assertEquals(result, .succ(InitialWindowRegistrationReads(windowType: .window, isMinimized: false, isFullscreen: nil)))
+        assertEquals(result, .res(InitialWindowRegistrationReads(windowType: .window, isMinimized: false, isFullscreen: nil)))
     }
 
     func testPopupIsPromotedOnlyOnADefiniteAnswer() {
-        assertEquals(popupRevalidation(isWindow: .succ(true)), .promote)
-        assertEquals(popupRevalidation(isWindow: .succ(false)), .keep)
+        assertEquals(popupRevalidation(isWindow: .res(true)), .promote)
+        assertEquals(popupRevalidation(isWindow: .res(false)), .keep)
         assertEquals(popupRevalidation(isWindow: .timeout), .keepAndRetry)
     }
 

@@ -20,7 +20,7 @@ struct MacosNativeMinimizeCommand: Command {
         }
         let newState: Bool
         switch try? await window.isMacosMinimizedOrTimeout(.nonCancellable) {
-            case .succ(let isMinimized): newState = !isMinimized
+            case .res(let isMinimized): newState = !isMinimized
             // Don't minimize on a guess: the window would be parked although the app never minimized it
             case .timeout: return .fail(io.err(appDidNotAnswerInTime("whether the window is minimized")))
             case nil: return .fail(io.err(bugPrompt()))

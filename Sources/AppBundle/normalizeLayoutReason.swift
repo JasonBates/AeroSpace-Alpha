@@ -23,7 +23,7 @@ func normalizeLayoutReason() async throws {
                 scheduleEnumerationRetry(.window(popup.windowId))
                 continue
         }
-        guard case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) else {
+        guard case .res = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) else {
             scheduleEnumerationRetry(.window(popup.windowId))
             continue
         }
@@ -76,7 +76,7 @@ func exitMacOsNativeUnconventionalState(
     if restoreNativeFullscreenPlacement(of: window, in: workspace) {
         return
     }
-    var relayoutResult: ResOrTimeout<Void> = .succ(())
+    var relayoutResult: ResOrTimeout<Void> = .res(())
     switch prevParentKind {
         case .floatingWindowsContainer:
             window.bindAsFloatingWindow(to: workspace)

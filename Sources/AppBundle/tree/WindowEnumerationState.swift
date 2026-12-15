@@ -214,16 +214,16 @@ func retainedWindowLifeStatus(previously: WindowLifeStatus?, isEnumerated: Bool,
 /// is kept, as upstream 2/n (ee3ef3f2) keeps every window whose AX read timed out.
 func isTrackedWindowAlive(
     isAppUnresponsive: inout Bool,
-    containingWindowId: () -> AxResult<CGWindowID>,
+    containingWindowId: () -> ResOrTimeout<CGWindowID?>,
     windowStillExists: () -> Bool?,
 ) -> Bool {
     if isAppUnresponsive { return windowStillExists() ?? true }
     switch containingWindowId() {
-        case .succ: return true
+        case .res(_?): return true
         // the app hangs or is too busy to respond. Don't mistake it for a closed window
         case .timeout:
             isAppUnresponsive = true
             return windowStillExists() ?? true
-        case .fail: return false
+        case .res(nil): return false
     }
 }

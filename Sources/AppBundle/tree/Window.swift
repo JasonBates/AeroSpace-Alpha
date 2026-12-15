@@ -82,15 +82,15 @@ open class Window: TreeNode, Hashable {
     func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { false }
     func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { false } // todo replace with enum MacOsWindowNativeState { normal, fullscreen, invisible }
     /// Like isMacosFullscreen, which reads a timeout as false, but tells the timeout apart
-    func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { .succ(try await isMacosFullscreen(cm)) }
+    func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { .res(try await isMacosFullscreen(cm)) }
     /// Like isMacosMinimized, which reads a timeout as false, but tells the timeout apart
-    func isMacosMinimizedOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { .succ(try await isMacosMinimized(cm)) }
+    func isMacosMinimizedOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { .res(try await isMacosMinimized(cm)) }
     func setNativeFullscreen(_ value: Bool) { die("Not implemented") }
     func setNativeMinimized(_ value: Bool) { die("Not implemented") }
 
     func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> ResOrTimeout<MacosWindowNativeState> {
-        guard case .succ(let fullscreen) = try await isMacosFullscreenOrTimeout(cm) else { return .timeout }
-        if fullscreen { return .succ(.nativeFullscreen) }
+        guard case .res(let fullscreen) = try await isMacosFullscreenOrTimeout(cm) else { return .timeout }
+        if fullscreen { return .res(.nativeFullscreen) }
         return try await isMacosMinimizedOrTimeout(cm).map { $0 ? .nativeMinimized : .normal }
     }
 

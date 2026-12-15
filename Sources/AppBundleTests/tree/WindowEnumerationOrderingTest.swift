@@ -78,7 +78,7 @@ final class WindowEnumerationOrderingTest: XCTestCase {
             }
             if mask & 8 != 0 {
                 // An AX window ID times out after the new tab has been read.
-                let decoded = decodeAxWindowList([2, 9]) { id in id == 9 ? .timeout : .succ(id) }
+                let decoded = decodeAxWindowList([2, 9]) { id in id == 9 ? .timeout : .res(id) }
                 XCTAssertNil(decoded.valueOrNilIfTimeout)
                 let retained = state.lastStatuses.mapValues {
                     retainedWindowLifeStatus(previously: $0, isEnumerated: false, incomplete: true)

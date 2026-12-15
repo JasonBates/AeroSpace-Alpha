@@ -403,31 +403,31 @@ typealias WindowIdAndAxUiElement = (windowId: UInt32, ax: AXUIElement)
 typealias WindowIdAndAxUiElementMock = (windowId: UInt32, ax: AxUiElementMock)
 
 /// A count is reliable only if both the list and all its window ids were read without a timeout.
-func axWindowsCount<Element>(_ windows: AxResult<ResOrTimeout<[Element]>>) -> Int? {
-    windows.flattened().valueOrNil?.count
+func axWindowsCount<Element>(_ windows: ResOrTimeout<ResOrTimeout<[Element]>?>) -> Int? {
+    windows.flattened().valueOrNil()?.count
 }
 
-/// The window an AX element belongs to. `.succ(nil)` for an element that is no window (e.g. Finder's desktop),
+/// The window an AX element belongs to. `.res(nil)` for an element that is no window (e.g. Finder's desktop),
 /// `.timeout` if the app didn't answer in time
-func decodeAxWindow<Element>(_ element: Element, windowId: (Element) -> AxResult<CGWindowID>) -> ResOrTimeout<(windowId: UInt32, ax: Element)?> {
+func decodeAxWindow<Element>(_ element: Element, windowId: (Element) -> ResOrTimeout<CGWindowID?>) -> ResOrTimeout<(windowId: UInt32, ax: Element)?> {
     switch windowId(element) {
-        case .succ(let id): .succ((id, element))
-        case .fail: .succ(nil)
+        case .res(let id?): .res((id, element))
+        case .res(nil): .res(nil)
         case .timeout: .timeout
     }
 }
 
 /// The windows of an AX list. If the window id of one element timed out, the whole list is `.timeout`
-func decodeAxWindowList<Element>(_ elements: [Element], windowId: (Element) -> AxResult<CGWindowID>) -> ResOrTimeout<[(windowId: UInt32, ax: Element)]> {
+func decodeAxWindowList<Element>(_ elements: [Element], windowId: (Element) -> ResOrTimeout<CGWindowID?>) -> ResOrTimeout<[(windowId: UInt32, ax: Element)]> {
     var windows: [(windowId: UInt32, ax: Element)] = []
     for element in elements {
         switch decodeAxWindow(element, windowId: windowId) {
-            case .succ(let window?): windows.append(window)
-            case .succ(nil): continue
+            case .res(let window?): windows.append(window)
+            case .res(nil): continue
             case .timeout: return .timeout
         }
     }
-    return .succ(windows)
+    return .res(windows)
 }
 
 private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
@@ -435,45 +435,45 @@ private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
     let potentialWindow = castToAxUiElementMock(any as AnyObject)
     // Filter out non-window objects (e.g. Finder's desktop)
     return switch potentialWindow.containingNativeWindowId() {
-        case .succ(let windowId): (windowId, potentialWindow)
-        case .fail, .timeout: nil
+        case .res(let windowId?): (windowId, potentialWindow)
+        case .res(nil), .timeout: nil
     }
 }
 
 extension AXUIElement: AxUiElementMock {
-    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
+    func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> ResOrTimeout<Attr.T?> {
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var raw: AnyObject?
         return switch unsafe AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw) {
-            case .success: raw.flatMap(attr.getter).map(AxResult.succ) ?? .fail
+            case .success: .res(raw.flatMap(attr.getter))
             case let error: .init(error)
         }
     }
 
-    func getMultiple<each Attr: ReadableAttr>(_ attr: repeat each Attr) -> (repeat AxResult<(each Attr).T>) {
+    func getMultiple<each Attr: ReadableAttr>(_ attr: repeat each Attr, stopOnError: Bool) -> (repeat ResOrTimeout<(each Attr).T?>) {
         var keys: [CFString] = []
         for attr in repeat each attr { keys.append(attr.key as CFString) }
         let state = signposter.beginInterval(#function, "attrs: \(keys) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var raw: CFArray?
-        let error = unsafe AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, [], &raw)
+        let error = unsafe AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, stopOnError ? .stopOnError : [], &raw)
         let values: [AnyObject] = error == .success ? raw as [AnyObject]? ?? [] : []
         let axValueTypeId = AXValueGetTypeID()
         let nullType = CFNullGetTypeID()
         var index = 0
-        func value<A: ReadableAttr>(_ attr: A) -> AxResult<A.T> {
+        func value<A: ReadableAttr>(_ attr: A) -> ResOrTimeout<A.T?> {
             defer { index += 1 }
             if error != .success { return .init(error) }
-            guard let value = values.getOrNil(atIndex: index) else { return .fail }
+            guard let value = values.getOrNil(atIndex: index) else { return .res(nil) }
             let type = CFGetTypeID(value)
-            if type == nullType { return .fail } // For confidence
+            if type == nullType { return .res(nil) } // For confidence
             // See AXUIElementCopyMultipleAttributeValues docs
             if type == axValueTypeId && AXValueGetType(value as! AXValue).rawValue == kAXValueAXErrorType {
                 var attrError: AXError = .failure
-                return unsafe AXValueGetValue(value as! AXValue, .axError, &attrError) ? .init(attrError) : .fail
+                return unsafe AXValueGetValue(value as! AXValue, .axError, &attrError) ? .init(attrError) : .res(nil)
             }
-            return attr.getter(value).map(AxResult.succ) ?? .fail
+            return .res(attr.getter(value))
         }
         return (repeat value(each attr))
     }
@@ -495,12 +495,12 @@ extension AXUIElement: AxUiElementMock {
         }
     }
 
-    func containingNativeWindowId() -> AxResult<CGWindowID> {
+    func containingNativeWindowId() -> ResOrTimeout<CGWindowID?> {
         let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var cgWindowId = CGWindowID()
         return switch unsafe _AXUIElementGetWindow(self, &cgWindowId) {
-            case .success: cgWindowId != kCGNullWindowID ? .succ(cgWindowId) : .fail
+            case .success: .res(cgWindowId != kCGNullWindowID ? cgWindowId : nil)
             case let error: .init(error)
         }
     }
@@ -522,52 +522,53 @@ enum AxResult<T> {
             case .fail, .timeout: nil
         }
     }
-
-    /// A missing attribute is an answer (nil). Only a timeout is left undecided
-    var asResOrTimeout: ResOrTimeout<T?> {
-        switch self {
-            case .succ(let value): .succ(value)
-            case .fail: .succ(nil)
-            case .timeout: .timeout
-        }
-    }
 }
 
-extension AxResult {
-    /// For an attribute whose decoder can time out on its own, reading another element
-    func flattened<U>() -> AxResult<U> where T == ResOrTimeout<U> {
-        switch self {
-            case .succ(.succ(let value)): .succ(value)
-            case .succ(.timeout), .timeout: .timeout
-            case .fail: .fail
-        }
-    }
-}
-
-/// An answer, or "the app didn't answer in time, decide later". Ported from upstream ee3ef3f2 and 2a0035f5
+/// A missing attribute is an answer. A timeout leaves the read undecided.
 enum ResOrTimeout<T> {
-    case succ(T)
+    case res(T)
     case timeout
+
+    init<U>(_ error: AXError) where T == U? {
+        // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
+        self = error == .cannotComplete ? .timeout : .res(nil)
+    }
 
     var valueOrNilIfTimeout: T? {
         switch self {
-            case .succ(let value): value
+            case .res(let value): value
+            case .timeout: nil
+        }
+    }
+
+    func valueOrNil<U>() -> U? where T == U? {
+        switch self {
+            case .res(let value): value
             case .timeout: nil
         }
     }
 }
 
 extension ResOrTimeout {
+    /// A decoder can itself time out while resolving a window ID.
+    func flattened<U>() -> ResOrTimeout<U?> where T == ResOrTimeout<U>? {
+        switch self {
+            case .res(.res(let value)): .res(value)
+            case .res(.timeout), .timeout: .timeout
+            case .res(nil): .res(nil)
+        }
+    }
+
     func map<R>(_ transform: (T) -> R) -> ResOrTimeout<R> {
         switch self {
-            case .succ(let value): .succ(transform(value))
+            case .res(let value): .res(transform(value))
             case .timeout: .timeout
         }
     }
 
     func flatMap<R>(_ transform: (T) -> ResOrTimeout<R>) -> ResOrTimeout<R> {
         switch self {
-            case .succ(let value): transform(value)
+            case .res(let value): transform(value)
             case .timeout: .timeout
         }
     }
@@ -581,15 +582,15 @@ extension ResOrTimeout<Bool?> {
 extension ResOrTimeout<Bool> {
     func or(_ other: () -> ResOrTimeout<Bool>) -> ResOrTimeout<Bool> {
         switch self {
-            case .succ(true), .timeout: self
-            case .succ(false): other()
+            case .res(true), .timeout: self
+            case .res(false): other()
         }
     }
 
     func and(_ other: () -> ResOrTimeout<Bool>) -> ResOrTimeout<Bool> {
         switch self {
-            case .succ(false), .timeout: self
-            case .succ(true): other()
+            case .res(false), .timeout: self
+            case .res(true): other()
         }
     }
 }

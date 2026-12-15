@@ -14,7 +14,7 @@ import Common
     if isNativeFocusReadingStale(frontmostPidBefore: frontmostPidBefore, frontmostPidAfter: frontmostPidAfter) { return }
     // The app didn't answer in time. Taken as "no focused window", it would make the next good reading of the same
     // window look like a focus change, and that would be adopted (AX timeout series, upstream 2a0035f5)
-    guard case .succ(let nativeFocused) = reading else { return }
+    guard case .res(let nativeFocused) = reading else { return }
     if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, cm) }
     updateFocusCache(nativeFocused)
 }

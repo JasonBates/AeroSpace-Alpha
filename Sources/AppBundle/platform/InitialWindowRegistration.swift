@@ -23,7 +23,7 @@ struct InitialWindowRegistration {
             ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
             : globalFocus.workspace
         let windowLevel = try await macApp.getWindowLevel(windowId, .cancellable)
-        guard case .succ(let reads) = try await readForInitialWindowRegistration(
+        guard case .res(let reads) = try await readForInitialWindowRegistration(
             hasLaunchRequest: launchToken != nil,
             windowType: { try await macApp.getAxUiElementWindowType(windowId, windowLevel, .cancellable) },
             isMinimized: { try await platform.isMacosNativeMinimized(.cancellable) },
@@ -88,11 +88,11 @@ func readForInitialWindowRegistration(
     isMinimized: () async throws -> ResOrTimeout<Bool?>,
     isFullscreen: () async throws -> ResOrTimeout<Bool?>,
 ) async throws -> ResOrTimeout<InitialWindowRegistrationReads> {
-    guard case .succ(let windowType) = try await windowType() else { return .timeout }
-    guard hasLaunchRequest else { return .succ(InitialWindowRegistrationReads(windowType: windowType, isMinimized: nil, isFullscreen: nil)) }
-    guard case .succ(let minimized) = try await isMinimized(),
-          case .succ(let fullscreen) = try await isFullscreen() else { return .timeout }
-    return .succ(InitialWindowRegistrationReads(windowType: windowType, isMinimized: minimized, isFullscreen: fullscreen))
+    guard case .res(let windowType) = try await windowType() else { return .timeout }
+    guard hasLaunchRequest else { return .res(InitialWindowRegistrationReads(windowType: windowType, isMinimized: nil, isFullscreen: nil)) }
+    guard case .res(let minimized) = try await isMinimized(),
+          case .res(let fullscreen) = try await isFullscreen() else { return .timeout }
+    return .res(InitialWindowRegistrationReads(windowType: windowType, isMinimized: minimized, isFullscreen: fullscreen))
 }
 
 /// AX replies can belong to a native backing window displaced during a tab remap.

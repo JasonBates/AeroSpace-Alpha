@@ -42,8 +42,8 @@ enum PopupRevalidation: Equatable {
 /// the app answers: promoting it, or keeping it for good, would both be a guess that sticks (upstream 2a0035f5)
 func popupRevalidation(isWindow: ResOrTimeout<Bool>) -> PopupRevalidation {
     switch isWindow {
-        case .succ(true): .promote
-        case .succ(false): .keep
+        case .res(true): .promote
+        case .res(false): .keep
         case .timeout: .keepAndRetry
     }
 }
@@ -61,7 +61,7 @@ func confirmedNativeState(
     } else if window.nodeWorkspace !== workspace {
         return nil
     }
-    guard case .succ(let state) = result else {
+    guard case .res(let state) = result else {
         // Preserve the current container and restore point until the app answers.
         scheduleEnumerationRetry(.window(window.windowId))
         return nil

@@ -21,5 +21,5 @@ private var focusedApp: (any AbstractApp)? {
 
 @MainActor
 func getNativeFocusedWindow(_ cm: CancellationMode) async throws -> ResOrTimeout<Window?> {
-    try await focusedApp?.getFocusedWindow(cm) ?? .succ(nil)
+    try await focusedApp?.getFocusedWindow(cm) ?? .res(nil)
 }

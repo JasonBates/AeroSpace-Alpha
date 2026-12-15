@@ -12,7 +12,7 @@ final class FingerprintTimeoutTest: XCTestCase {
             attempted.append(id)
             if id == 2 { return .timeout }
             tracked.insert(id)
-            return .succ(())
+            return .res(())
         }
         assertEquals(pending, [2])
         assertEquals(attempted, [1, 2, 3])

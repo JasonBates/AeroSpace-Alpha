@@ -46,7 +46,7 @@ struct MouseDragTarget {
 func mouseDragTarget(_ window: Window) async throws -> MouseDragTarget? {
     guard isLeftMouseButtonDown else { return nil }
     let target = MouseDragTarget(window)
-    guard target.isCurrent(window), try await getNativeFocusedWindow(.cancellable) == .succ(window),
+    guard target.isCurrent(window), try await getNativeFocusedWindow(.cancellable) == .res(window),
           target.isCurrent(window) else { return nil }
     return target
 }

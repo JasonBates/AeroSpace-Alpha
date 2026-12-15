@@ -136,8 +136,8 @@ extension Ax {
                 role: { ax in
                     // The decoder only trusts a successful read. Keep the AXError shape it is tested with
                     switch ax.getIndividual(Ax.roleAttr) {
-                        case .succ(let role): (role, .success)
-                        case .fail: (nil, .failure)
+                        case .res(let role?): (role, .success)
+                        case .res(nil): (nil, .failure)
                         case .timeout: (nil, .cannotComplete)
                     }
                 },

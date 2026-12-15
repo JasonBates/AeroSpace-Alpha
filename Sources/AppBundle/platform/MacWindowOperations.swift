@@ -29,7 +29,7 @@ struct MacWindowOperations {
         app.submitWindowWrite(windowId, .close, trace: trace) { window, _, _ in
             let button = window.getIndividual(Ax.closeButtonAttr)
             if case .timeout = button { return .timeout }
-            guard case .succ(let closeButton) = button else { return .missing }
+            guard case .res(let closeButton?) = button else { return .missing }
             let status = AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString)
             return status == .success ? .accepted : AxResult<Void>(status).writeOutcome
         }
@@ -49,27 +49,27 @@ struct MacWindowOperations {
         }
     }
 
-    /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
+    /// `.res(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
     func isMacosNativeFullscreen(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
         try await app.withWindow(windowId, cm) { window, job in
-            window.getIndividual(Ax.isFullscreenAttr).asResOrTimeout
-        } ?? .succ(nil)
+            window.getIndividual(Ax.isFullscreenAttr)
+        } ?? .res(nil)
     }
 
-    /// `.succ(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
+    /// `.res(nil)` if the attribute can't be read or the window is unknown; `.timeout` if the app didn't answer
     func isMacosNativeMinimized(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool?> {
         try await app.withWindow(windowId, cm) { window, job in
-            window.getIndividual(Ax.minimizedAttr).asResOrTimeout
-        } ?? .succ(nil)
+            window.getIndividual(Ax.minimizedAttr)
+        } ?? .res(nil)
     }
 
     func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> ResOrTimeout<MacosWindowNativeState>? {
         try await app.withWindow(windowId, cm) { window, job in
-            let (fullscreenResult, minimizedResult) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
-            guard case .succ(let fullscreen) = fullscreenResult.asResOrTimeout else { return .timeout }
-            if fullscreen == true { return .succ(.nativeFullscreen) }
-            guard case .succ(let minimized) = minimizedResult.asResOrTimeout else { return .timeout }
-            return .succ(minimized == true ? .nativeMinimized : .normal)
+            let (fullscreenResult, minimizedResult) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr, stopOnError: false)
+            guard case .res(let fullscreen) = fullscreenResult else { return .timeout }
+            if fullscreen == true { return .res(.nativeFullscreen) }
+            guard case .res(let minimized) = minimizedResult else { return .timeout }
+            return .res(minimized == true ? .nativeMinimized : .normal)
         }
     }
 }

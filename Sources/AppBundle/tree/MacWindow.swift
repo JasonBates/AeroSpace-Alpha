@@ -141,8 +141,8 @@ final class MacWindow: Window {
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
-    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await platform.isMacosNativeFullscreen(cm) == .succ(true) }
-    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await platform.isMacosNativeMinimized(cm) == .succ(true) }
+    override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await platform.isMacosNativeFullscreen(cm) == .res(true) }
+    override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await platform.isMacosNativeMinimized(cm) == .res(true) }
     override func isMacosFullscreenOrTimeout(_ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
         try await platform.isMacosNativeFullscreen(cm).windowFlag
     }
@@ -197,11 +197,11 @@ extension Window {
     @MainActor
     func relayoutWindow(on workspace: Workspace, _ cm: CancellationMode, forceTile: Bool = false) async throws -> ResOrTimeout<Void> {
         let data: ResOrTimeout<BindingData> = forceTile
-            ? .succ(unbindAndGetBindingDataForNewTilingWindow(workspace, window: self))
+            ? .res(unbindAndGetBindingDataForNewTilingWindow(workspace, window: self))
             : try await unbindAndGetBindingDataForNewWindow(self.asMacWindow().windowId, self.asMacWindow().macApp, workspace, window: self, cm)
         guard let data = data.valueOrNilIfTimeout else { return .timeout }
         bind(to: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
-        return .succ(())
+        return .res(())
     }
 }
 

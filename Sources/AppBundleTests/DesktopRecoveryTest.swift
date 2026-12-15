@@ -48,7 +48,7 @@ final class DesktopRecoveryTest: XCTestCase {
 
         XCTAssertTrue(screens[1].setVisibleWorkspace(current))
         panel.isMacosMinimizedForTest = false
-        XCTAssertNil(confirmedNativeState(.succ(.normal), for: panel, in: home))
+        XCTAssertNil(confirmedNativeState(.res(.normal), for: panel, in: home))
         try await normalizeLayoutReason()
         XCTAssertTrue(panel.parent === current.floatingWindowsContainer)
         XCTAssertTrue(globalFocus.workspace === primary)

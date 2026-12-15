@@ -33,7 +33,7 @@ extension MacWindowOperations {
                 // the window (e.g. still parented to its old tiling container, mid-race with
                 // normalizeLayoutReason) can be stale, so re-check the live AX attribute right before
                 // acting instead of trusting state computed earlier in the same event.
-                guard case .succ(let minimized) = window.getIndividual(Ax.minimizedAttr).asResOrTimeout else { return .timeout }
+                guard case .res(let minimized) = window.getIndividual(Ax.minimizedAttr) else { return .timeout }
                 if minimized == true { return .skipped }
                 let didFocus = try performPrivateFocus(job: job, makeKey: {
                     UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
@@ -70,7 +70,7 @@ extension MacWindowOperations {
         } else {
             MacWindowOperations.focusJob = app.submitWindowWrite(windowId, .focus, trace: trace) { [nsApp] window, _, job in
                 // See the matching guard in the private-focus branch above: re-check live state, not stale caller state.
-                guard case .succ(let minimized) = window.getIndividual(Ax.minimizedAttr).asResOrTimeout else { return .timeout }
+                guard case .res(let minimized) = window.getIndividual(Ax.minimizedAttr) else { return .timeout }
                 if minimized == true { return .skipped }
                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                 try performNativeFocus(

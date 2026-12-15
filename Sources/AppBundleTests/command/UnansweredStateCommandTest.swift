@@ -68,24 +68,24 @@ final class UnansweredStateCommandTest: XCTestCase {
     }
 
     func testWindowCountIsUnknownWhenAWindowDoesNotAnswer() {
-        func count(_ ids: [AxResult<CGWindowID>]) -> Int? {
-            axWindowsCount(.succ(decodeAxWindowList(ids, windowId: { $0 })))
+        func count(_ ids: [ResOrTimeout<CGWindowID?>]) -> Int? {
+            axWindowsCount(.res(decodeAxWindowList(ids, windowId: { $0 })))
         }
         // Two windows and Finder's desktop, which is in the list but is not a window
-        assertEquals(count([.succ(1), .succ(2), .fail]), 2)
-        assertEquals(count([.succ(1)]), 1)
+        assertEquals(count([.res(1), .res(2), .res(nil)]), 2)
+        assertEquals(count([.res(1)]), 1)
         assertEquals(count([]), 0)
         // A partial answer must never look like the app's last window.
-        assertNil(count([.succ(1), .timeout]))
-        assertNil(axWindowsCount(AxResult<ResOrTimeout<[CGWindowID]>>.timeout))
-        assertNil(axWindowsCount(AxResult<ResOrTimeout<[CGWindowID]>>.fail))
+        assertNil(count([.res(1), .timeout]))
+        assertNil(axWindowsCount(ResOrTimeout<ResOrTimeout<[CGWindowID]>?>.timeout))
+        assertNil(axWindowsCount(ResOrTimeout<ResOrTimeout<[CGWindowID]>?>.res(nil)))
     }
 
     func testUnansweredStateIsUnknownAndAMissingAttributeIsOff() {
-        assertEquals(AxResult.succ(true).asResOrTimeout.windowFlag, .succ(true))
-        assertEquals(AxResult.succ(false).asResOrTimeout.windowFlag, .succ(false))
-        assertEquals(AxResult<Bool>(.attributeUnsupported).asResOrTimeout.windowFlag, .succ(false))
-        assertEquals(AxResult<Bool>(.noValue).asResOrTimeout.windowFlag, .succ(false))
-        assertEquals(AxResult<Bool>(.cannotComplete).asResOrTimeout.windowFlag, .timeout)
+        assertEquals(ResOrTimeout<Bool?>.res(true).windowFlag, .res(true))
+        assertEquals(ResOrTimeout<Bool?>.res(false).windowFlag, .res(false))
+        assertEquals(ResOrTimeout<Bool?>(.attributeUnsupported).windowFlag, .res(false))
+        assertEquals(ResOrTimeout<Bool?>(.noValue).windowFlag, .res(false))
+        assertEquals(ResOrTimeout<Bool?>(.cannotComplete).windowFlag, .timeout)
     }
 }

@@ -70,12 +70,12 @@ final class WindowManagementSafetyTest: XCTestCase {
             pid: { $0 },
             readRect: { pid in
                 reads.append(pid)
-                return pid == 1 ? .timeout : .succ(nil)
+                return pid == 1 ? .timeout : .res(nil)
             },
         ) { pid, rect in
             XCTAssertNil(rect) // Completed without a rect, so the main-monitor fallback is still available.
             writes.append(pid)
-            return pid == 2 ? .timeout : .succ(())
+            return pid == 2 ? .timeout : .res(())
         }
         XCTAssertEqual(reads, [1, 2, 3, 3])
         XCTAssertEqual(writes, [2, 3, 3])
@@ -88,11 +88,11 @@ final class WindowManagementSafetyTest: XCTestCase {
             pid: { _ in 1 },
             readRect: { _ in
                 XCTFail("Should not read after the shutdown deadline")
-                return .succ(nil)
+                return .res(nil)
             },
         ) { _, _ in
             XCTFail("Should not write after the shutdown deadline")
-            return .succ(())
+            return .res(())
         }
     }
 

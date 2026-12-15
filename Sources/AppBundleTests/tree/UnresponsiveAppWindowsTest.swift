@@ -8,14 +8,14 @@ import XCTest
 final class UnresponsiveAppWindowsTest: XCTestCase {
     func testRespondingWindowIsAlive() {
         var isAppUnresponsive = false
-        XCTAssertTrue(isAlive(.succ(1), windowStillExists: false, &isAppUnresponsive))
+        XCTAssertTrue(isAlive(.res(1), windowStillExists: false, &isAppUnresponsive))
         XCTAssertFalse(isAppUnresponsive)
     }
 
     func testClosedWindowIsDead() {
         var isAppUnresponsive = false
-        XCTAssertFalse(isAlive(.fail, windowStillExists: true, &isAppUnresponsive))
-        XCTAssertFalse(isAlive(.fail, windowStillExists: nil, &isAppUnresponsive))
+        XCTAssertFalse(isAlive(.res(nil), windowStillExists: true, &isAppUnresponsive))
+        XCTAssertFalse(isAlive(.res(nil), windowStillExists: nil, &isAppUnresponsive))
         XCTAssertFalse(isAppUnresponsive)
     }
 
@@ -38,7 +38,7 @@ final class UnresponsiveAppWindowsTest: XCTestCase {
         XCTAssertTrue(isAlive(.timeout, windowStillExists: nil, &isAppUnresponsive))
         XCTAssertTrue(isAppUnresponsive)
         // The rest of the app's windows skip AX and get the same answer
-        XCTAssertTrue(isAlive(.fail, windowStillExists: nil, &isAppUnresponsive))
+        XCTAssertTrue(isAlive(.res(nil), windowStillExists: nil, &isAppUnresponsive))
     }
 
     func testNoMoreAxRequestsOnceTheAppTimedOut() {
@@ -46,7 +46,7 @@ final class UnresponsiveAppWindowsTest: XCTestCase {
         var axRequests = 0
         let alive = isTrackedWindowAlive(
             isAppUnresponsive: &isAppUnresponsive,
-            containingWindowId: { axRequests += 1; return .succ(1) },
+            containingWindowId: { axRequests += 1; return .res(1) },
             windowStillExists: { true },
         )
         XCTAssertTrue(alive)
@@ -64,7 +64,7 @@ final class UnresponsiveAppWindowsTest: XCTestCase {
     }
 }
 
-private func isAlive(_ windowId: AxResult<CGWindowID>, windowStillExists: Bool?, _ isAppUnresponsive: inout Bool) -> Bool {
+private func isAlive(_ windowId: ResOrTimeout<CGWindowID?>, windowStillExists: Bool?, _ isAppUnresponsive: inout Bool) -> Bool {
     isTrackedWindowAlive(
         isAppUnresponsive: &isAppUnresponsive,
         containingWindowId: { windowId },
