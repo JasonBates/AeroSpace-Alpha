@@ -10,27 +10,74 @@ func usesAppProtectionOverride(_ version: OperatingSystemVersion) -> Bool {
 
 @MainActor
 func waitForAccessibilityPermission_nonCancellable() async {
-    let options = [axTrustedCheckOptionPrompt: true]
+    let promptOptions = axTrustedCheckOptions(prompt: true)
+    let pollOptions = axTrustedCheckOptions(prompt: false)
     while true {
-        let status = TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt
-            ? AXIsProcessTrustedWithOptions(options as CFDictionary)
-            : AXIsProcessTrusted()
-        if status {
+        let prompt = TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt
+        if AXIsProcessTrustedWithOptions(prompt ? promptOptions : pollOptions) {
             TrayMenuModel.shared.axPermissionStatus = .granted
             break
         }
-        if TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt,
-           !usesAppProtectionOverride(ProcessInfo.processInfo.operatingSystemVersion)
-        {
-            resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
+        if prompt {
+            if usesAppProtectionOverride(ProcessInfo.processInfo.operatingSystemVersion) {
+                showAccessibilityPermissionPrompt()
+            } else {
+                await resetAccessibility() // Clear stale permission after a signature change on older macOS.
+            }
         }
         TrayMenuModel.shared.axPermissionStatus = .waiting
-        try? await Task.sleep(for: .seconds(1))
+        let poll = Task.startUnstructured { try? await Task.sleep(for: .seconds(1)) }
+        TrayMenuModel.shared.axPermissionStatusPoll = poll
+        await poll.value
     }
 }
 
-private func resetAccessibility() {
-    _ = try? Process.run(URL(filePath: "/usr/bin/tccutil"), arguments: ["reset", "Accessibility", aeroSpaceAppId])
+@MainActor
+private func showAccessibilityPermissionPrompt() {
+    let alert = NSAlert()
+    alert.messageText = "\(aeroSpaceAppName) needs macOS permission to move windows."
+    alert.informativeText = """
+        Please add \(aeroSpaceAppName.singleQuoted) to the list in 'System & App Protection Override'.
+
+        This grants broad control of your Mac. Only allow access if you trust \(aeroSpaceAppName).
+        """
+    alert.addButton(withTitle: "Open 'System Settings'")
+    alert.addButton(withTitle: "Close")
+    NSApp.activate()
+    if alert.runModal() == .alertFirstButtonReturn,
+       let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
+    {
+        NSWorkspace.shared.open(url)
+    }
+}
+
+private func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
+    var options: [String: Any] = [axTrustedCheckOptionPrompt: prompt]
+    if #available(macOS 27.3, *) {
+        // #macos27 Resolve the 27.3 constants at runtime for builds made with older SDKs
+        func constant(_ name: String) -> String? {
+            guard let bundle = CFBundleGetBundleWithIdentifier("com.apple.ApplicationServices" as CFString) else { return nil }
+            guard let address = unsafe CFBundleGetDataPointerForName(bundle, name as CFString) else { return nil }
+            return unsafe address.load(as: CFString.self) as String
+        }
+        if let key = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+           let value = constant("kAXTrustedCheckTargetAllApplications")
+        {
+            options[key] = value
+        }
+    }
+    return options as CFDictionary
+}
+
+private func resetAccessibility() async {
+    await withCheckedContinuation { cont in
+        let th = Thread {
+            let proc = try? Process.run(URL(filePath: "/usr/bin/tccutil"), arguments: ["reset", "Accessibility", aeroSpaceAppId])
+            proc?.waitUntilExit()
+            cont.resume()
+        }
+        th.start()
+    }
 }
 
 protocol ReadableAttr: Sendable {
