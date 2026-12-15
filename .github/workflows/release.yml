@@ -27,7 +27,9 @@ env:
 jobs:
   release:
     name: release-alpha
-    runs-on: macos-26
+    # xcode-27, not macos-26: in December 2026 GitHub cancelled 17 release attempts in a row for want of a
+    # macos-26 runner, while xcode-27 runners kept starting. build.yml builds the release configuration on both.
+    runs-on: xcode-27
     steps:
       - name: Validate version
         env:
