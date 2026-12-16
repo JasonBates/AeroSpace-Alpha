@@ -40,13 +40,25 @@ extension MacWindowOperations {
                 onRejected()
             }
         }
+        // Resolve the same native identity as submitWindowWrite before crossing
+        // to the app worker. Always enqueue so this supersedes older frame jobs.
+        let owner = reason == .repark || reason == .fullscreen
+            ? app.nativeWindowId(of: windowId).map { WindowServerWindow(id: $0, pid: app.pid) }
+            : nil
         app.submitWindowWrite(windowId, .frameOrState, trace: trace, onMissing: reject) { [windowId] window, axApp, job in
-            if reason == .repark, let topLeft, size == nil {
-                let outcome = parkingWritePreflight(target: topLeft, readOnly: serverArgs.isReadOnly) {
+            if let owner, let topLeft {
+                let observed = serverArgs.isReadOnly ? nil : owner.frame()
+                try job.checkCancellation()
+                let outcome = backgroundFramePreflight(
+                    reason: reason, target: topLeft, size: size, readOnly: serverArgs.isReadOnly, observed: observed,
+                ) {
                     window.getIndividual(Ax.topLeftCornerAttr)
                 }
                 try job.checkCancellation()
-                if let outcome { return outcome }
+                if let outcome {
+                    trace?.finish(outcome, observed: observed.map { .init($0.topLeftCorner, $0.size) })
+                    return outcome
+                }
             }
             let (outcome, sizeWrites) = try disableAnimations(app: axApp, job) {
                 try setFrame(window, topLeft, size, job)
@@ -87,13 +99,26 @@ extension MacWindowOperations {
     }
 }
 
-/// Check on the app worker before touching animation settings. A previous parking request
-/// may have failed, or the app may have moved itself back on screen. A nil result proceeds
-/// with the write, including when an app cannot report its position.
-func parkingWritePreflight(target: Point, readOnly: Bool, readPosition: () -> ResOrTimeout<Point?>) -> WindowOperationOutcome? {
+/// A nil result proceeds with the write. Check the current frame on every
+/// refresh so a rejected request or an external move can be corrected.
+func backgroundFramePreflight(
+    reason: WindowFrameReason, target: Point, size: CGSize?, readOnly: Bool,
+    observed: Rect?, readPosition: () -> ResOrTimeout<Point?>,
+) -> WindowOperationOutcome? {
     if readOnly { return .readOnly }
-    guard case .res(let position) = readPosition() else { return .timeout }
-    return position == target ? .skipped : nil
+    if reason == .fullscreen, let size {
+        return observed?.topLeftCorner == target && observed?.size == size ? .skipped : nil
+    }
+    guard reason == .repark, size == nil else { return nil }
+    // WindowServer may omit fully off-screen windows. Fall back to the
+    // original AX position check in that case.
+    let reading = observed.map { ResOrTimeout<Point?>.res($0.topLeftCorner) } ?? readPosition()
+    guard case .res(let position) = reading else { return .timeout }
+    // macOS can pull the title bar upward. Require the exact horizontal
+    // position and keep the whole exposed column inside the corner strip.
+    guard let position, position.x == target.x, position.y <= target.y,
+          position.y >= target.y + 1 - hideCornerCoverHeight else { return nil }
+    return .skipped
 }
 
 private func readFrame(_ window: AXUIElement, _ job: RunLoopJob) throws -> (rect: Rect?, outcome: WindowOperationOutcome) {

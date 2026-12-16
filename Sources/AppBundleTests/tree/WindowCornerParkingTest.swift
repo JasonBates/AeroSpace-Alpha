@@ -12,6 +12,51 @@ final class WindowCornerParkingTest: XCTestCase {
     private let frame = Rect(topLeftX: 240, topLeftY: 135, width: 480, height: 540)
     private let parking = WindowCornerParking()
 
+    private func parkingWritePreflight(target: Point, readOnly: Bool, readPosition: () -> ResOrTimeout<Point?>) -> WindowOperationOutcome? {
+        backgroundFramePreflight(reason: .repark, target: target, size: nil, readOnly: readOnly, observed: nil, readPosition: readPosition)
+    }
+
+    func testParkingAcceptsOnlyTheCoveredColumnAfterMacOSConstrainsTheTitleBar() {
+        for x: CGFloat in [-479, 5119] {
+            let target = Point(x: x, y: 1439)
+            func checkPosition(_ x: CGFloat, _ y: CGFloat) -> WindowOperationOutcome? {
+                let observed = Rect(topLeftX: x, topLeftY: y, width: 480, height: 540)
+                return backgroundFramePreflight(reason: .repark, target: target, size: nil, readOnly: false, observed: observed) {
+                    XCTFail("An observed frame should avoid an AX request")
+                    return .timeout
+                }
+            }
+            XCTAssertEqual(checkPosition(x, 1376), .skipped)
+            XCTAssertEqual(checkPosition(x, 1440 - hideCornerCoverHeight), .skipped)
+            XCTAssertNil(checkPosition(x, 1439 - hideCornerCoverHeight))
+            XCTAssertNil(checkPosition(x - 1, 1376))
+            XCTAssertNil(checkPosition(x + 1, 1376))
+            XCTAssertNil(checkPosition(x, 1440))
+            XCTAssertEqual(parkingWritePreflight(target: target, readOnly: false) { .res(Point(x: x, y: 1376)) }, .skipped)
+        }
+    }
+
+    func testOnlyMatchingFullscreenFramesCanSkipGeometryWrites() {
+        func checkFrame(_ observed: Rect?, reason: WindowFrameReason = .fullscreen) -> WindowOperationOutcome? {
+            backgroundFramePreflight(reason: reason, target: frame.topLeftCorner, size: frame.size, readOnly: false, observed: observed) {
+                XCTFail("A fullscreen check must not ask the app for its position")
+                return .timeout
+            }
+        }
+        XCTAssertEqual(checkFrame(frame), .skipped)
+        XCTAssertNil(checkFrame(nil))
+        var moved = frame
+        moved.topLeftY += 1
+        XCTAssertNil(checkFrame(moved))
+        var resized = frame
+        resized.width -= 1
+        XCTAssertNil(checkFrame(resized))
+        XCTAssertNil(checkFrame(frame, reason: .tile))
+        XCTAssertNil(checkFrame(frame, reason: .hide))
+        XCTAssertNil(checkFrame(frame, reason: .repark))
+        XCTAssertNil(checkFrame(frame, reason: .reveal))
+    }
+
     func testParkingSkipsOnlyAnObservedMatchAndRechecksAfterExternalMoves() {
         let target = lifecycleMonitors(2)[1].visibleRect.bottomRightCorner
         var position = frame.topLeftCorner

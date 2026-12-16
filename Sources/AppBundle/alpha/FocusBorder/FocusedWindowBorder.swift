@@ -10,7 +10,7 @@ import Common
 @MainActor
 final class FocusedWindowBorder {
     private var panel: FocusedWindowBorderPanel?
-    private var owner: BorderOwner?
+    private var owner: WindowServerWindow?
     private var recheck: Task<Void, Never>?
 
     /// Redraw for the current focus and config. Cheap: one WindowServer query, no AX.
@@ -20,7 +20,7 @@ final class FocusedWindowBorder {
               window.visualWorkspace?.isVisible == true,
               let placement = FocusBorderPlacement(window: window, draggedId: currentlyManipulatedWithMouseWindowId),
               let nativeId = nativeWindowIdForBorder(window),
-              let rect = BorderOwner(id: nativeId, pid: window.app.pid).frame(),
+              let rect = WindowServerWindow(id: nativeId, pid: window.app.pid).frame(),
               placement.accepts(rect)
         else {
             hide()
@@ -41,7 +41,7 @@ final class FocusedWindowBorder {
                 screen = NSScreen.screens.getOrNil(atIndex: monitor.monitorAppKitNsScreenScreensId - 1)
         }
         guard width > 0 else { return hide() }
-        let current = BorderOwner(id: nativeId, pid: window.app.pid)
+        let current = WindowServerWindow(id: nativeId, pid: window.app.pid)
         if owner != current {
             recheck?.cancel()
             owner = current
@@ -92,28 +92,4 @@ final class FocusedWindowBorder {
 @MainActor
 func nativeWindowIdForBorder(_ window: Window) -> UInt32? {
     window.lifeStatus == .alive ? window.nativeWindowId : nil
-}
-
-/// A closed window can still have cached bounds. Require the live owner and
-/// on-screen flag both when drawing and when checking a potential closure.
-struct BorderOwner: Equatable {
-    let id: UInt32
-    let pid: pid_t
-
-    func frame() -> Rect? {
-        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]]
-        return frame(from: rows?.first)
-    }
-
-    func frame(from info: [String: Any]?) -> Rect? {
-        guard let info,
-              info[kCGWindowNumber as String] as? UInt32 == id,
-              info[kCGWindowOwnerPID as String] as? pid_t == pid,
-              info[kCGWindowIsOnscreen as String] as? Bool == true,
-              let bounds = info[kCGWindowBounds as String] as? [String: Any],
-              let x = bounds["X"] as? CGFloat, let y = bounds["Y"] as? CGFloat,
-              let width = bounds["Width"] as? CGFloat, let height = bounds["Height"] as? CGFloat,
-              width > 0, height > 0 else { return nil }
-        return Rect(topLeftX: x, topLeftY: y, width: width, height: height)
-    }
 }
