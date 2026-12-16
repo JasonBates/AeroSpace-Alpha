@@ -5,12 +5,24 @@ struct ListWindowsCommand: Command {
     let args: ListWindowsCmdArgs
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
+    // Only unfiltered inventories can read the settled tree. Focus needs a fresh
+    // native observation, and title lookups query each application over AX.
+    var canReadSettledModel: Bool {
+        let filters = args.filteringFlags
+        guard filters.monitors == [.all], !filters.focused, filters.workspaces.isEmpty,
+              filters.pidFilter == nil, filters.appIdFilter == nil else { return false }
+        if args.outputOnlyCount { return true }
+        let format = args.format
+        return !format.contains(.interVar(.formatVar(.window(.windowTitle)))) &&
+            !format.contains(.interVar(.formatVar(.workspace(.workspaceFocused)))) &&
+            !format.contains(.interVar(.formatVar(.workspace(.workspaceRootContainerLayout))))
+    }
+
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
-        let focus = globalFocus
         var windows: [Window] = []
 
         if args.filteringFlags.focused {
-            switch focus.windowOrNil {
+            switch globalFocus.windowOrNil {
                 case let window?: windows = [window]
                 case nil: return .fail(io.err(noWindowIsFocused))
             }
@@ -20,7 +32,7 @@ struct ListWindowsCommand: Command {
                 : args.filteringFlags.workspaces
                     .flatMap { filter in
                         switch filter {
-                            case .focused: [focus.workspace]
+                            case .focused: [globalFocus.workspace]
                             case .visible: Workspace.all.filter(\.isVisible)
                             case .name(let name): [Workspace.get(byName: name.raw)]
                         }

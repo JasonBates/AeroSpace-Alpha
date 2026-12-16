@@ -12,6 +12,33 @@ final class WindowCornerParkingTest: XCTestCase {
     private let frame = Rect(topLeftX: 240, topLeftY: 135, width: 480, height: 540)
     private let parking = WindowCornerParking()
 
+    func testParkingSkipsOnlyAnObservedMatchAndRechecksAfterExternalMoves() {
+        let target = lifecycleMonitors(2)[1].visibleRect.bottomRightCorner
+        var position = frame.topLeftCorner
+        func preflight(_ point: Point) -> WindowOperationOutcome? {
+            parkingWritePreflight(target: point, readOnly: false) { .res(position) }
+        }
+
+        XCTAssertNil(preflight(target))
+        XCTAssertNil(preflight(target)) // Rejected first write
+        position = target
+        XCTAssertEqual(preflight(target), .skipped)
+        XCTAssertNil(preflight(lifecycleMonitors(2)[0].visibleRect.bottomRightCorner))
+        position = frame.topLeftCorner
+        XCTAssertNil(preflight(target))
+    }
+
+    func testParkingDistinguishesUnavailablePositionFromStalledWorkerAndReadOnly() {
+        let point = frame.topLeftCorner
+        XCTAssertNil(parkingWritePreflight(target: point, readOnly: false) { .res(nil) })
+        XCTAssertEqual(parkingWritePreflight(target: point, readOnly: false) { .timeout }, .timeout)
+        let outcome = parkingWritePreflight(target: point, readOnly: true) {
+            XCTFail("Reading the native position is unnecessary in read-only mode")
+            return .res(nil)
+        }
+        XCTAssertEqual(outcome, .readOnly)
+    }
+
     func testRepeatedHidesOnAnotherScreenKeepTheFirstFloatingPosition() async throws {
         let workspace = Workspace.get(byName: "hidden")
         let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer, rect: frame)
@@ -31,7 +58,7 @@ final class WindowCornerParkingTest: XCTestCase {
         XCTAssertFalse(parking.isHidden)
         let restored = try await window.getAxRect(.nonCancellable)
         XCTAssertEqual(restored, frame)
-        XCTAssertEqual(window.frameReasons, [.hide, .hide, .reveal])
+        XCTAssertEqual(window.frameReasons, [.hide, .repark, .reveal])
     }
 
     func testSwapDuringSizeReadOrWorkspaceSwitchDuringFrameReadDiscardsPendingHide() async throws {

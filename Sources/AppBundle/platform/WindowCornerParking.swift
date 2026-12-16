@@ -18,7 +18,8 @@ final class WindowCornerParking {
         // Both reads can suspend across a workspace switch, a tab replacement or another hide.
         let size = corner == .bottomLeftCorner ? try await window.getAxSize(.cancellable) : nil
         guard stillHidden() else { return }
-        if !isHidden {
+        let alreadyParked = isHidden
+        if !alreadyParked {
             guard let frame = try await window.getAxRect(.cancellable), stillHidden() else { return }
             if !isHidden {
                 let source = frame.center.monitorApproximation.rect
@@ -30,7 +31,7 @@ final class WindowCornerParking {
         let point = Self.parkingPoint(in: destination.visibleRect, corner: corner, size: size, appId: appId)
         // The next tiled layout must write even when its target has not changed.
         window.lastAppliedLayoutPhysicalRect = nil
-        window.setAxFrame(point, nil, reason: .hide)
+        window.setAxFrame(point, nil, reason: alreadyParked ? .repark : .hide)
     }
 
     /// Zoom jumps back on screen with the usual one-point offset (upstream #527).

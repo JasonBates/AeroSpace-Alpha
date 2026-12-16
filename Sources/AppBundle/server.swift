@@ -111,13 +111,12 @@ func runSocketCommand(_ command: any Command, _ request: ClientRequest, _ token:
         windowId: request.windowId.flattenOptional(),
         workspaceName: request.workspace.flattenOptional(),
     )
-    // Bulk workspace reports (including subscription clients) need only
-    // the settled model. Let a running refresh finish instead of cancelling
-    // it and synchronising focus again. If another operation takes over,
-    // fall back to the normal queue rather than waiting for an idle gap.
-    let listing = command as? ListWorkspacesCommand
-    let bulk = listing?.args.filteringFlags.onMonitors == [.all]
-    if bulk, let active = desktopSessions.active {
+    // Let a running refresh settle before reading its model. If another operation
+    // takes over, use the ordinary command path rather than waiting for an idle gap.
+    let workspaceReport = (command as? ListWorkspacesCommand)?.args.filteringFlags.onMonitors == [.all]
+    let windowReport = (command as? ListWindowsCommand)?.canReadSettledModel == true
+    let report = workspaceReport || windowReport
+    if report, let active = desktopSessions.active {
         await active.value
         try Task.checkCancellation()
     }
@@ -128,12 +127,15 @@ func runSocketCommand(_ command: any Command, _ request: ClientRequest, _ token:
         let io = CmdIoImpl(stdin: .init(request.stdin))
         let code = await debug.run(env, io)
         result = CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))
-    } else if let listing, bulk, desktopSessions.isIdle {
-        try Task.checkCancellation()
-        if case .requiresEnabled = token, !TrayMenuModel.shared.isEnabled { throw CancellationError() }
-        let io = CmdIoImpl(stdin: .init(request.stdin))
-        let code = listing.run(env, io)
-        result = CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))
+    } else if report, desktopSessions.isIdle {
+        // ListWindowsCommand is async even without titles. Reserve the desktop
+        // across any suspension, without dispatching callbacks or requesting layout.
+        result = try await desktopSessions.runInteractive {
+            if case .requiresEnabled = token, !TrayMenuModel.shared.isEnabled { throw CancellationError() }
+            let io = CmdIoImpl(stdin: .init(request.stdin))
+            let code = await command.run(env, io)
+            return CmdResult(stdout: io.stdout, stderr: io.stderr, exitCode: Int32ExitCode(rawValue: code.rawValue))
+        }
     } else {
         result = try await runLightSession(.socketServer(command.args), token) {
             await command.run(env, CmdStdin(request.stdin))

@@ -18,7 +18,7 @@ struct FocusCommand: Command {
         let floatingWindows = args.floatingAsTiling ? await makeFloatingWindowsSeenAsTiling(workspace: target.workspace) : []
         let navigation = FocusNavigation(from: target.workspace, target: args.target)
         let result = _run(target, io, navigation)
-        if args.floatingAsTiling {
+        if !floatingWindows.isEmpty {
             restoreFloatingWindows(floatingWindows: floatingWindows, workspace: target.workspace)
         }
         return await navigation.finish(result)
@@ -127,11 +127,13 @@ struct FocusCommand: Command {
 }
 
 @MainActor private func makeFloatingWindowsSeenAsTiling(workspace: Workspace) async -> [FloatingWindowData] {
+    let candidates = workspace.floatingWindows
+    guard !candidates.isEmpty else { return [] }
     let mruBefore = workspace.mostRecentWindowRecursive
     defer {
         mruBefore?.markAsMostRecentChild()
     }
-    let floatingWindowsWithTheirCenters = try? await workspace.floatingWindows
+    let floatingWindowsWithTheirCenters = try? await candidates
         .mapConcurrentlyOnMain(.nonCancellable) { @MainActor @Sendable window in
             // todo bug: we shouldn't access ax api here. What if the window was moved but it wasn't committed to ax yet?
             (try? await window.getCenter(.nonCancellable)).map { (window, $0) }
@@ -139,9 +141,9 @@ struct FocusCommand: Command {
         .filterNotNil()
     guard let floatingWindowsWithTheirCenters else { return [] }
 
-    let floatingWindows: [FloatingWindowData] = floatingWindowsWithTheirCenters
+    let placements = floatingWindowsWithTheirCenters
         .filter { $0.0.parent === workspace.floatingWindowsContainer }
-        .compactMap { (window, center) -> FloatingWindowData? in
+        .compactMap { (window, center) -> FloatingPlacementForFocus? in
             let tilingParent: TilingContainer
             let index: Int
             if let target = center.coerce(in: workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps)?
@@ -165,22 +167,17 @@ struct FocusCommand: Command {
                 tilingParent = workspace.rootTilingContainer
             }
 
-            let data = window.unbindFromParent()
-            return FloatingWindowData(
-                window: window,
-                center: center,
-                tilingParent: tilingParent,
-                adaptiveWeight: data.adaptiveWeight,
-                index: index,
-            )
+            return FloatingPlacementForFocus(window: window, center: center, tilingParent: tilingParent, index: index)
         }
         .sortedBy { $0.center.getProjection($0.tilingParent.orientation) }
         .reversed()
 
-    for floating in floatingWindows { // Make floating windows be seen as tiling
-        floating.window.bind(to: floating.tilingParent, adaptiveWeight: 1, index: floating.index)
+    // Rebind directly. Detaching first would symbolicate an entire diagnostic
+    // stack for each floating window on every keypress, only to discard it.
+    return placements.map { placement in
+        let original = placement.window.bind(to: placement.tilingParent, adaptiveWeight: 1, index: placement.index).orDie()
+        return FloatingWindowData(window: placement.window, adaptiveWeight: original.adaptiveWeight)
     }
-    return floatingWindows
 }
 
 @MainActor private func restoreFloatingWindows(floatingWindows: [FloatingWindowData], workspace: Workspace) {
@@ -193,13 +190,16 @@ struct FocusCommand: Command {
     }
 }
 
-private struct FloatingWindowData {
+private struct FloatingPlacementForFocus {
     let window: Window
     let center: Point
-
     let tilingParent: TilingContainer
-    let adaptiveWeight: CGFloat
     let index: Int
+}
+
+private struct FloatingWindowData {
+    let window: Window
+    let adaptiveWeight: CGFloat
 }
 
 extension TreeNode {

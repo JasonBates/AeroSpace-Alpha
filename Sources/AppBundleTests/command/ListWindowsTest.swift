@@ -35,6 +35,47 @@ struct ListWindowsTest {
         assertNil(parseCommand("list-windows --all --format '%{window-title}' --json").errorOrNil)
     }
 
+    @Test func testSocketInventoryWaitsForLayoutWithoutStartingAnotherRefresh() async throws {
+        let before = refreshTotals
+        desktopSessions.schedule(.event) {
+            await Task.yield()
+            assertFalse(Task.isCancelled)
+            TestWindow.new(id: 1, parent: Workspace.get(byName: "a").rootTilingContainer)
+        }
+        let args = ["list-windows", "--all", "--json", "--format", "%{workspace} %{app-name} %{app-bundle-id} %{window-id}"]
+        let request = ClientRequest(args: args, stdin: "", windowId: nil, workspace: nil)
+        let result = try await runSocketCommand(parseCommand(args).cmdOrDie, request, .forceRun)
+        assertEquals(result.exitCode, 0)
+        assertEquals(result.stderr, "")
+        let rows = try #require(try JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [[String: Any]])
+        assertEquals(rows.count, 1)
+        let row = try #require(rows.first)
+        assertEquals(row["workspace"] as? String, "a")
+        assertEquals(row["app-name"] as? String, TestApp.shared.name)
+        assertEquals(row["app-bundle-id"] as? String, TestApp.shared.rawAppBundleId)
+        assertEquals(row["window-id"] as? Int, 1)
+        assertTrue(desktopSessions.isIdle)
+        assertEquals(refreshTotals, before)
+    }
+
+    @Test func testSocketInventoryExcludesFilteredReportsFocusAndTitles() throws {
+        for query in [
+            ["list-windows", "--focused", "--count"],
+            ["list-windows", "--workspace", "a", "--count"],
+            ["list-windows", "--workspace", "focused", "--count"],
+            ["list-windows", "--monitor", "focused", "--format", "%{window-id}"],
+            ["list-windows", "--monitor", "all", "--pid", "1", "--count"],
+            ["list-windows", "--monitor", "all", "--app-bundle-id", "com.example", "--count"],
+            ["list-windows", "--all"],
+            ["list-windows", "--all", "--format", "%{window-title}"],
+            ["list-windows", "--all", "--json", "--format", "%{workspace-is-focused}"],
+            ["list-windows", "--all", "--format", "%{workspace-root-container-layout}"],
+        ] {
+            let command = try #require(parseCommand(query).cmdOrNil as? ListWindowsCommand)
+            assertFalse(command.canReadSettledModel)
+        }
+    }
+
     @Test func testInterpolationVariablesConsistency() {
         for kind in AeroObjKind.allCases {
             switch kind {

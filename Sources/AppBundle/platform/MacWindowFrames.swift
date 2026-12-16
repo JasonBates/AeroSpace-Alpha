@@ -41,6 +41,13 @@ extension MacWindowOperations {
             }
         }
         app.submitWindowWrite(windowId, .frameOrState, trace: trace, onMissing: reject) { [windowId] window, axApp, job in
+            if reason == .repark, let topLeft, size == nil {
+                let outcome = parkingWritePreflight(target: topLeft, readOnly: serverArgs.isReadOnly) {
+                    window.getIndividual(Ax.topLeftCornerAttr)
+                }
+                try job.checkCancellation()
+                if let outcome { return outcome }
+            }
             let (outcome, sizeWrites) = try disableAnimations(app: axApp, job) {
                 try setFrame(window, topLeft, size, job)
             }
@@ -78,6 +85,15 @@ extension MacWindowOperations {
             try readFrame(window, job).rect
         }
     }
+}
+
+/// Check on the app worker before touching animation settings. A previous parking request
+/// may have failed, or the app may have moved itself back on screen. A nil result proceeds
+/// with the write, including when an app cannot report its position.
+func parkingWritePreflight(target: Point, readOnly: Bool, readPosition: () -> ResOrTimeout<Point?>) -> WindowOperationOutcome? {
+    if readOnly { return .readOnly }
+    guard case .res(let position) = readPosition() else { return .timeout }
+    return position == target ? .skipped : nil
 }
 
 private func readFrame(_ window: AXUIElement, _ job: RunLoopJob) throws -> (rect: Rect?, outcome: WindowOperationOutcome) {

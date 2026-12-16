@@ -36,9 +36,9 @@ extension HotKey {
                         mode: activeMode,
                         binding: binding.descriptionWithKeyNotation,
                     ))
-                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie()) { () throws in
-                        _ = await config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
-                            .run(.defaultEnv, .emptyStdin)
+                    try await desktopSessions.runInteractive {
+                        guard let commands = config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands else { return }
+                        try await performHotkey(commands)
                     }
                 }
             }

@@ -29,9 +29,11 @@ extension MacWindowOperations {
         if serverArgs.isReadOnly { trace?.finish(.readOnly); return }
         let nsApp = app.nsApp
         MacWindowOperations.focusJob?.cancel()
+        let monitorCount = NSScreen.screens.count
+        let separateSpaces = NSScreen.screensHaveSeparateSpaces
         let usePrivateFocus = shouldUsePrivateFocus(
-            monitorCount: globalUnsortedMonitorInfos.count,
-            separateSpaces: NSScreen.screensHaveSeparateSpaces,
+            monitorCount: monitorCount,
+            separateSpaces: separateSpaces,
             windowCount: app.windowsCount,
             disabledAfterCrash: UserDefaults.standard.bool(forKey: privateFocusApiDisabledKey),
             disabledForProcess: MacWindowOperations.isPrivateFocusDisabledForProcess,
@@ -72,7 +74,7 @@ extension MacWindowOperations {
         // Performance optimization. If possible avoid doing AX requests
         // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
         // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
-        if (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
+        if (!separateSpaces || monitorCount == 1) &&
             (app.lastFocusedNativeWindowOpaqueId == windowId || app.windowsCount == 1)
         {
             nsApp.activateForFocus()

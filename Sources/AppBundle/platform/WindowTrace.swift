@@ -3,7 +3,7 @@ import Foundation
 import os
 
 enum WindowFrameReason: String, Codable {
-    case direct, tile, retry, floating, fullscreen, focusMode, restore, monitorMove, hide, reveal, move, resize, center
+    case direct, tile, retry, floating, fullscreen, focusMode, restore, monitorMove, hide, repark, reveal, move, resize, center
 }
 
 /// Local opt-in journal. Only fixed labels, logical IDs and geometry cross this boundary.
