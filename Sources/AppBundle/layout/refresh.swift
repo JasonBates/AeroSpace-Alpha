@@ -168,10 +168,6 @@ enum RunSessionGuard: Sendable {
     static func isServerEnabled(orIsEnableCommand command: (any Command)?) -> Self? {
         command is EnableCommand ? .forceRun : .isServerEnabled
     }
-    @MainActor
-    static func checkServerIsEnabledOrDie(fileId: MyFileId = #myFileId) -> Self {
-        .isServerEnabled ?? dieT("server is disabled", fileId: fileId)
-    }
 }
 
 @MainActor
