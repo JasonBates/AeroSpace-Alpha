@@ -7,6 +7,18 @@ import PrivateApi
 let privateFocusApiInUseKey = "private-focus-api-in-use"
 let privateFocusApiDisabledKey = "private-focus-api-disabled-after-crash"
 
+// #101 also reproduces with "Displays have separate Spaces" off. Keep the existing
+// single-window shortcut there, but target the exact window if the app can have a sibling.
+func shouldUsePrivateFocus(
+    monitorCount: Int,
+    separateSpaces: Bool,
+    windowCount: Int,
+    disabledAfterCrash: Bool,
+    disabledForProcess: Bool,
+) -> Bool {
+    monitorCount > 1 && (separateSpaces || windowCount != 1) && !disabledAfterCrash && !disabledForProcess
+}
+
 extension MacWindowOperations {
     @MainActor private static var focusJob: RunLoopJob? = nil
     @MainActor fileprivate static var isPrivateFocusDisabledForProcess = false
@@ -17,16 +29,14 @@ extension MacWindowOperations {
         if serverArgs.isReadOnly { trace?.finish(.readOnly); return }
         let nsApp = app.nsApp
         MacWindowOperations.focusJob?.cancel()
-        // #101: the public path below can't reliably key the *requested* window of a multi-window app
-        // across monitors when "Displays have separate Spaces" is on. Use the private SkyLight API to
-        // key the exact window (see aeroMakeKeyWindow). The private call is bracketed by a best-effort
-        // crash flag so it disables itself on next launch if it ever crashes (checkFocusPrivateApiCrashGuard).
-        let shouldUsePrivateFocus = NSScreen.screensHaveSeparateSpaces &&
-            globalUnsortedMonitorInfos.count > 1 &&
-            !UserDefaults.standard.bool(forKey: privateFocusApiDisabledKey) &&
-            !MacWindowOperations.isPrivateFocusDisabledForProcess
-        if shouldUsePrivateFocus, aeroPrivateFocusAvailable()
-        {
+        let usePrivateFocus = shouldUsePrivateFocus(
+            monitorCount: globalUnsortedMonitorInfos.count,
+            separateSpaces: NSScreen.screensHaveSeparateSpaces,
+            windowCount: app.windowsCount,
+            disabledAfterCrash: UserDefaults.standard.bool(forKey: privateFocusApiDisabledKey),
+            disabledForProcess: MacWindowOperations.isPrivateFocusDisabledForProcess,
+        )
+        if usePrivateFocus, aeroPrivateFocusAvailable() {
             guard let nativeWindowId = app.nativeWindowId(of: windowId) else { trace?.finish(.missing); return }
             MacWindowOperations.focusJob = app.submitWindowWrite(windowId, .focus, trace: trace) { [pid = app.pid, nsApp] window, _, job in
                 // Raising/activating a minimized window un-miniaturizes it on macOS. The caller's view of
@@ -56,7 +66,7 @@ extension MacWindowOperations {
                 return .dispatched
             }
             return
-        } else if shouldUsePrivateFocus {
+        } else if usePrivateFocus {
             disablePrivateFocusForProcess(reason: "the SkyLight symbols are unavailable")
         }
         // Performance optimization. If possible avoid doing AX requests

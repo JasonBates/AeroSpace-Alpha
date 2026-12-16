@@ -4,6 +4,31 @@ import Testing
 import XCTest
 
 final class NativeFocusTest: XCTestCase {
+    func testMultiMonitorFocusTargetsExactWindowWithEitherSpacesSetting() {
+        for separateSpaces in [true, false] {
+            XCTAssertTrue(shouldUsePrivateFocus(
+                monitorCount: 2, separateSpaces: separateSpaces, windowCount: 2, disabledAfterCrash: false, disabledForProcess: false,
+            ))
+            XCTAssertFalse(shouldUsePrivateFocus(
+                monitorCount: 1, separateSpaces: separateSpaces, windowCount: 2, disabledAfterCrash: false, disabledForProcess: false,
+            ))
+            XCTAssertFalse(shouldUsePrivateFocus(
+                monitorCount: 2, separateSpaces: separateSpaces, windowCount: 2, disabledAfterCrash: true, disabledForProcess: false,
+            ))
+            XCTAssertFalse(shouldUsePrivateFocus(
+                monitorCount: 2, separateSpaces: separateSpaces, windowCount: 2, disabledAfterCrash: false, disabledForProcess: true,
+            ))
+        }
+    }
+
+    func testSingleWindowKeepsExistingFocusRoute() {
+        for separateSpaces in [true, false] {
+            XCTAssertEqual(shouldUsePrivateFocus(
+                monitorCount: 2, separateSpaces: separateSpaces, windowCount: 1, disabledAfterCrash: false, disabledForProcess: false,
+            ), separateSpaces)
+        }
+    }
+
     func testSupersededPrivateFocusSkipsRaiseAndFallback() {
         for result in [true, false] {
             let job = RunLoopJob(.cancellable)

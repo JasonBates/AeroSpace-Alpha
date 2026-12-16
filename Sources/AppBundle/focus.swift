@@ -77,6 +77,13 @@ func resolveFocusAfterWindowRemoval(wasFocused: Bool, previousWindow: Window?, w
     return workspace.toLiveFocus()
 }
 
+// Avoid refocusing the same app after a transient closes (#201). If macOS moved focus to
+// another workspace, restore keyboard focus to the original workspace as well (#1097).
+@MainActor
+func needsNativeFocusAfterWindowRemoval(from focus: LiveFocus, closedAppPid: pid_t, workspace: Workspace) -> Bool {
+    focus.workspace != workspace || focus.windowOrNil?.app.pid != closedAppPid
+}
+
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
     if currentFocus == newFocus.frozen && newFocus.workspace.isVisible { return true }
     let oldFocus = globalFocus

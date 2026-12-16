@@ -123,11 +123,9 @@ final class MacWindow: Window {
                         previousWindow: previousFocusedWindowOrNil,
                         workspace: deadWindowWorkspace,
                     )
-                    _ = setFocus(to: deadWindowFocus)
-                    // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
-                    if focus.windowOrNil?.app.pid != app.pid {
-                        // Force focus to fix macOS annoyance with focused apps without windows.
-                        //   https://github.com/nikitabobko/AeroSpace/issues/65
+                    if setFocus(to: deadWindowFocus),
+                       needsNativeFocusAfterWindowRemoval(from: focus, closedAppPid: app.pid, workspace: deadWindowWorkspace)
+                    {
                         deadWindowFocus.windowOrNil?.nativeFocus()
                     }
                 case .macosPopupWindowsContainer, // Don't switch back on popup destruction
