@@ -45,6 +45,19 @@ final class WindowManagementSafetyTest: XCTestCase {
         }
     }
 
+    func testTerminationSkipsPopupsButRestoresTiledFloatingAndUnboundWindows() {
+        let workspace = globalFocus.workspace
+        let popup = TestWindow.new(id: 1, parent: macosPopupWindowsContainer)
+        defer { popup.unbindFromParent() }
+        let tiled = TestWindow.new(id: 2, parent: workspace.rootTilingContainer)
+        let floating = TestWindow.new(id: 3, parent: workspace.floatingWindowsContainer)
+        let unbound = TestWindow.new(id: 4, parent: workspace.rootTilingContainer)
+        unbound.unbindFromParent()
+
+        let windows = windowsToRestoreOnTermination([popup, tiled, floating, unbound])
+        XCTAssertEqual(windows, [tiled, floating, unbound])
+    }
+
     func testTerminationRestoresInGlobalCoordinates() {
         let size = CGSize(width: 800, height: 600)
         let right = Rect(topLeftX: 1920, topLeftY: 25, width: 1920, height: 1000)

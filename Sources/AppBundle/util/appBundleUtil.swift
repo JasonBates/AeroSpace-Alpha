@@ -27,6 +27,14 @@ func centeredWindowOrigin(size: CGSize, in visibleRect: Rect) -> Point {
     Point(x: visibleRect.center.x - size.width / 2, y: visibleRect.center.y - size.height / 2)
 }
 
+@MainActor
+func windowsToRestoreOnTermination<W: Window>(_ windows: some Sequence<W>) -> [W] {
+    // Desktop widgets and other macOS popups should stay in place on quit.
+    // Check the popup container directly because windows can be unbound during crash recovery.
+    let popups = macosPopupWindowsContainer.allLeafWindowsRecursive.toSet()
+    return windows.filter { !popups.contains($0) }
+}
+
 /// Each app has one AX worker. After a wait expires, leave the remaining budget for other apps.
 /// A completed read with no rect still allows the usual main-monitor fallback.
 func restoreWindowsForTermination<W>(
@@ -55,13 +63,11 @@ private struct AppServerTerminationHandler: TerminationHandler {
         // Bound the total time spent restoring windows, even if many apps are unresponsive.
         let deadline = DispatchTime.now() + .seconds(3)
         restoreWindowsForTermination(
-            MacWindow.allWindowsMap.values,
+            windowsToRestoreOnTermination(MacWindow.allWindowsMap.values),
             until: deadline,
             pid: { $0.macApp.pid },
             readRect: { $0.platform.getAxRectForTermination(until: deadline) },
         ) { window, rect in
-            // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
-            // that's why it's not allowed to use `.parent` call in here
             let monitor = rect?.center.monitorApproximation ?? mainMonitorInfo
             let monitorVisibleRect = monitor.visibleRect
             let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
