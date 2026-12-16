@@ -46,7 +46,7 @@ struct Config: Withable {
     var restoreLayoutOnStartup: Bool = true
     var focusedWindowBorder: Bool = false
     var focusedWindowBorderColor: String = "0xff12B981"
-    var focusedWindowBorderWidth: Int = 4
+    var focusedWindowBorderWidth: DynamicConfigValue<Int> = .constant(4)
     var focusedWindowBorderOpacity: Int = 100
     var focusedWindowBorderRadius: Int = 10
     var focusedWindowBorderRadiusByApp: [String: Int] = [:]

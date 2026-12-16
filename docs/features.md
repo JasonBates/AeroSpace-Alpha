@@ -124,6 +124,14 @@ focused-window-border-radius = 10
 focused-window-border-inset = 0             # pull the stroke into the window to hide corner-radius mismatches
 ```
 
+In Alpha 2.4 the width can also depend on the display. For example, replace the scalar width above with this line to use 2 points on the laptop and 4 on other screens.
+
+```toml
+focused-window-border-width = [{ monitor."built-in" = 2 }, 4]
+```
+
+The first matching rule wins. The final number is the fallback. Zero hides the border on that screen. During a drag, the border follows the screen containing the window’s centre. Alpha draws the outline on the display’s pixel grid without changing tile sizes or gaps.
+
 ## Aspect ratio for a lone window
 
 The single-window and accordion aspect-ratio work from upstream [PR #2093](https://github.com/nikitabobko/AeroSpace/pull/2093), adapted to the current code. Alpha's width rules build on it.

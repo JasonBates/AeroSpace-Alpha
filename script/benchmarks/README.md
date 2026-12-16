@@ -65,3 +65,24 @@ if an ordinary refresh succeeds first. These are aggregate counts, with no
 per-app breakdown or automatic upload.
 
 Run the reporting tests with `uv run python -B -m unittest discover -s script/benchmarks`.
+
+## Compare the focused-window border renderers
+
+Run `script/benchmarks/border.sh` on a Mac with a logged-in desktop and
+local Git history through Alpha commit `c81759e7`. The script compiles the
+original SwiftUI panel from that commit alongside the current checkout’s
+Core Animation panel. Both run in one optimized process. Its windows are
+transparent and ignore clicks. No running window manager is needed.
+
+The benchmark samples each panel’s own backing store on the first screen.
+It checks stroke widths, transparent centres, opacity and inset, and reports
+the summed absolute alpha difference in one corner in fully opaque pixels.
+Run on both standard and Retina screens to compare display scales.
+
+Each timing includes the panel update, pending layout and display work, and
+a Core Animation flush. The new panel also pays for the display lookup for
+a constant width. Six rounds alternate order and discard 20 warm-ups before
+130 measurements per renderer. The switch case alternates window positions,
+sizes and corner radii. The benchmark excludes reading other windows,
+per-monitor configuration matching and waiting for pixels to reach the
+display. These are panel update costs, not end-to-end focus latency.

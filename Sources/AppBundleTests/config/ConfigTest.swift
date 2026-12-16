@@ -674,7 +674,7 @@ struct ConfigTest {
         let defaults = parseConfig("")
         assertEquals(defaults.errors, [])
         assertEquals(defaults.config.focusedWindowBorder, false)
-        assertEquals(defaults.config.focusedWindowBorderWidth, 4)
+        assertEquals(defaults.config.focusedWindowBorderWidth, .constant(4))
         let result = parseConfig(
             """
             focused-window-border = true
@@ -688,11 +688,39 @@ struct ConfigTest {
         assertEquals(result.errors, [])
         assertEquals(result.config.focusedWindowBorder, true)
         assertEquals(result.config.focusedWindowBorderColor, "0x80ff0000")
-        assertEquals(result.config.focusedWindowBorderWidth, 6)
+        assertEquals(result.config.focusedWindowBorderWidth, .constant(6))
         assertEquals(result.config.focusedWindowBorderOpacity, 50)
         assertEquals(result.config.focusedWindowBorderRadius, 12)
         assertEquals(result.config.focusedWindowBorderInset, 2)
         assertEquals(parseConfig("focused-window-border = 'yes'").strErrors, ["[ERROR] focused-window-border: Expected type is 'Bool'. But actual type is 'String'"])
+    }
+
+    @Test func testBorderWidthFollowsLiveMonitorAndUsesFirstMatchingRule() {
+        let previous = monitorInfosForTests
+        defer { monitorInfosForTests = previous }
+        let monitors = lifecycleMonitors(3)
+        monitorInfosForTests = monitors
+        let result = parseConfig(
+            """
+            focused-window-border-width = [{ monitor.main = 0 }, { monitor.2 = 8 }, { monitor."Display 1" = 6 }, 3]
+            """,
+        )
+        assertEquals(result.errors, [])
+        let widths = result.config.focusedWindowBorderWidth
+        assertEquals(monitors.map { widths.getValue(for: $0.rect.center.monitorApproximation) }, [6, 0, 3])
+        assertEquals(parseConfig("focused-window-border-width = 0").config.focusedWindowBorderWidth, .constant(0))
+    }
+
+    @Test func testInvalidBorderWidthsReportErrorsAndUseTheDefault() {
+        let invalidWidths = [
+            "-1", "false", "[]", "[2]", "[{ monitor.main = 3 }]", "[{ monitor.main = -1 }, 3]",
+            "[{ monitor.main = 3 }, -1]", "[{ monitor.main = '3' }, 2]",
+        ]
+        for invalid in invalidWidths {
+            let result = parseConfig("focused-window-border-width = \(invalid)")
+            assertTrue(!result.errors.isEmpty)
+            assertEquals(result.config.focusedWindowBorderWidth, .constant(4))
+        }
     }
 
     @Test func testAppSpecificBorderRadiusUsesGlobalFallback() {

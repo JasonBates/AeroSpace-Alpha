@@ -1,8 +1,8 @@
 import AppKit
-import SwiftUI
+import QuartzCore
 
 final class FocusedWindowBorderPanel: NSPanel {
-    private var hosting: NSHostingView<FocusedWindowBorderView>?
+    private let outline = CALayer()
     private var appliedStyle: FocusedWindowBorderStyle?
 
     init() {
@@ -20,50 +20,38 @@ final class FocusedWindowBorderPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         animationBehavior = .none
+        outline.cornerCurve = .continuous
+        contentView?.wantsLayer = true
+        contentView?.layer?.addSublayer(outline)
     }
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    @MainActor func show(around windowFrame: CGRect, style: FocusedWindowBorderStyle, level desiredLevel: NSWindow.Level) {
+    // A border may extend into an outer gap or beyond the visible frame.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    func show(around windowFrame: CGRect, style: FocusedWindowBorderStyle, level desiredLevel: NSWindow.Level, scale: CGFloat) {
         if level != desiredLevel { level = desiredLevel }
-        let frame = style.panelFrame(around: windowFrame)
-        if appliedStyle != style || hosting == nil {
-            let baseColor = NSColor(argbHex: style.colorHex) ?? .systemGreen
-            let finalColor = baseColor.withAlphaComponent(baseColor.alphaComponent * style.opacityFactor)
-            let view = FocusedWindowBorderView(
-                color: Color(nsColor: finalColor),
-                width: CGFloat(style.width),
-                cornerRadius: style.outerRadius,
-            )
-            if let hosting {
-                hosting.rootView = view
-            } else {
-                let hostingView = NSHostingView(rootView: view)
-                hostingView.autoresizingMask = [.width, .height]
-                contentView?.addSubview(hostingView)
-                hosting = hostingView
-            }
-            appliedStyle = style
-        }
+        let frame = style.panelFrame(around: windowFrame, scale: scale)
         if self.frame != frame {
-            setFrame(frame, display: true)
-            hosting?.frame = NSRect(origin: .zero, size: frame.size)
+            setFrame(frame, display: false, animate: false)
         }
-        if !isVisible {
-            orderFrontRegardless()
+        if outline.bounds.size != frame.size || outline.contentsScale != scale || appliedStyle != style {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            outline.contentsScale = scale
+            outline.frame = CGRect(origin: .zero, size: frame.size)
+            if appliedStyle != style {
+                let color = NSColor(argbHex: style.colorHex) ?? .systemGreen
+                outline.borderColor = color.withAlphaComponent(color.alphaComponent * style.opacityFactor).cgColor
+                outline.borderWidth = CGFloat(style.width)
+                outline.cornerRadius = style.outerRadius
+                appliedStyle = style
+            }
+            CATransaction.commit()
         }
-    }
-}
-
-struct FocusedWindowBorderView: View {
-    let color: Color
-    let width: CGFloat
-    let cornerRadius: CGFloat
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(color, lineWidth: width)
+        if !isVisible { orderFrontRegardless() }
     }
 }
 

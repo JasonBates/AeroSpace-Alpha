@@ -150,7 +150,7 @@ private let configParser: [String: any ParserProtocol<Config>] = [
     "restore-layout-on-startup": Parser(\.restoreLayoutOnStartup, parseBool),
     "focused-window-border": Parser(\.focusedWindowBorder, parseBool),
     "focused-window-border-color": Parser(\.focusedWindowBorderColor, parseString),
-    "focused-window-border-width": Parser(\.focusedWindowBorderWidth, parseInt),
+    "focused-window-border-width": Parser(\.focusedWindowBorderWidth, parseBorderWidth),
     "focused-window-border-opacity": Parser(\.focusedWindowBorderOpacity, parseInt),
     "focused-window-border-radius": Parser(\.focusedWindowBorderRadius, parseInt),
     "focused-window-border-radius-by-app": Parser(\.focusedWindowBorderRadiusByApp, parseBorderRadiusByApp),
@@ -475,6 +475,26 @@ private func parseSingleWindowWidthRules(_ raw: OrderedJson, _ backtrace: Config
         }
         return .success(result.sorted { $0.minMonitorWidth < $1.minMonitorWidth })
     }
+}
+
+private func parseBorderWidth(
+    _ raw: OrderedJson,
+    _ backtrace: ConfigBacktrace,
+    _ c: inout ConfigParserContext,
+) -> DynamicConfigValue<Int> {
+    let previousErrorCount = c.errors.count
+    let widths = parseDynamicValue(raw, ofType: Int.self, 4, backtrace, &c)
+    guard c.errors.count == previousErrorCount else { return .constant(4) }
+    switch widths {
+        case .constant(let width):
+            if width < 0 { c.errors.append(.init(backtrace, "Expected a non-negative integer")) }
+        case .perMonitor(let rules, let fallback):
+            for (index, rule) in rules.enumerated() where rule.value < 0 {
+                c.errors.append(.init(backtrace + .index(index), "Expected a non-negative integer"))
+            }
+            if fallback < 0 { c.errors.append(.init(backtrace + .index(rules.count), "Expected a non-negative integer")) }
+    }
+    return c.errors.count == previousErrorCount ? widths : .constant(4)
 }
 
 private func parseBorderRadiusByApp(_ raw: OrderedJson, _ backtrace: ConfigBacktrace) -> ResOrConfigParseDiagnostic<[String: Int]> {

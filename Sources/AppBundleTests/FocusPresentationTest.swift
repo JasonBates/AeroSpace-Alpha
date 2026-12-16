@@ -139,6 +139,20 @@ final class FocusPresentationTest: XCTestCase {
         XCTAssertEqual(inset.opacityFactor, 1)
     }
 
+    func testBorderAlignsBothEdgesAtTheTargetScreenScale() {
+        let style = FocusedWindowBorderStyle(colorHex: "0xffabcdef", width: 4, opacityPercent: 100, cornerRadius: 10, inset: 0)
+        let frame = CGRect(x: -100.4, y: 50.3, width: 88.7, height: 20.3)
+        XCTAssertEqual(style.panelFrame(around: frame, scale: 1), CGRect(x: -104, y: 46, width: 96, height: 29))
+        XCTAssertEqual(style.panelFrame(around: frame, scale: 2), CGRect(x: -104.5, y: 46.5, width: 97, height: 28))
+        XCTAssertEqual(style.panelFrame(around: frame, scale: 0), style.panelFrame(around: frame, scale: 1))
+    }
+
+    func testInsetBorderKeepsAtLeastOnePixelForTinyWindows() {
+        let style = FocusedWindowBorderStyle(colorHex: "0xffabcdef", width: 6, opacityPercent: 100, cornerRadius: 10, inset: 6)
+        let tiny = CGRect(x: 0, y: 0, width: 0.1, height: 0.1)
+        XCTAssertEqual(style.panelFrame(around: tiny, scale: 2), CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
+    }
+
     func testBackdropSplitsWindowAcrossOffsetDisplaysAndFullyDimsAnUnrelatedDisplay() {
         let frame = Rect(topLeftX: -200, topLeftY: 100, width: 600, height: 400)
         let backdrop = FocusBackdrop(windowRect: frame, mainDisplayHeight: 1080)

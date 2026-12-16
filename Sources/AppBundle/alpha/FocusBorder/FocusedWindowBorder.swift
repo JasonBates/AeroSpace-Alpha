@@ -26,6 +26,21 @@ final class FocusedWindowBorder {
             hide()
             return
         }
+        // A dragged window can cross screens before AeroSpace moves its workspace.
+        let frame = rect.overlayFrame(mainDisplayHeight: mainMonitorInfo.height)
+        let width: Int
+        let screen: NSScreen?
+        switch config.focusedWindowBorderWidth {
+            case .constant(let value):
+                width = value
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                screen = NSScreen.screens.first { $0.frame.contains(center) }
+            case .perMonitor:
+                let monitor = rect.center.monitorApproximation
+                width = config.focusedWindowBorderWidth.getValue(for: monitor)
+                screen = NSScreen.screens.getOrNil(atIndex: monitor.monitorAppKitNsScreenScreensId - 1)
+        }
+        guard width > 0 else { return hide() }
         let current = BorderOwner(id: nativeId, pid: window.app.pid)
         if owner != current {
             recheck?.cancel()
@@ -34,15 +49,16 @@ final class FocusedWindowBorder {
         let panel = panel ?? FocusedWindowBorderPanel()
         self.panel = panel
         panel.show(
-            around: rect.overlayFrame(mainDisplayHeight: mainMonitorInfo.height),
+            around: frame,
             style: FocusedWindowBorderStyle(
                 colorHex: config.focusedWindowBorderColor,
-                width: config.focusedWindowBorderWidth,
+                width: width,
                 opacityPercent: config.focusedWindowBorderOpacity,
                 cornerRadius: config.borderCornerRadius(appId: window.app.rawAppBundleId),
                 inset: config.focusedWindowBorderInset,
             ),
             level: level,
+            scale: screen?.backingScaleFactor ?? 1,
         )
     }
 

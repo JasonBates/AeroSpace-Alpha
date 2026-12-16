@@ -52,7 +52,13 @@ struct FocusedWindowBorderStyle: Equatable {
     var opacityFactor: CGFloat { CGFloat(min(max(opacityPercent, 0), 100)) / 100 }
     var outerRadius: CGFloat { CGFloat(cornerRadius) + expansion }
 
-    func panelFrame(around frame: CGRect) -> CGRect {
-        frame.insetBy(dx: -expansion, dy: -expansion)
+    /// Snap the panel edges to physical pixels. The underlying window never moves.
+    func panelFrame(around frame: CGRect, scale: CGFloat = 1) -> CGRect {
+        let rect = frame.insetBy(dx: -expansion, dy: -expansion)
+        let s = scale.isFinite && scale > 0 ? scale : 1
+        func snap(_ x: CGFloat) -> CGFloat { (x * s).rounded() / s }
+        let x = snap(rect.minX)
+        let y = snap(rect.minY)
+        return CGRect(x: x, y: y, width: max(1 / s, snap(rect.maxX) - x), height: max(1 / s, snap(rect.maxY) - y))
     }
 }
