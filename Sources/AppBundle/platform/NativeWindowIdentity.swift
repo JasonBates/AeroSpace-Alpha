@@ -18,6 +18,7 @@ final class NativeWindowIdentity {
         let read: WindowListRead
         let fingerprints: [UInt32: AxNativeTabGroupFingerprint]
         let fingerprintPending: Set<UInt32>
+        let mouseDownDuringRead: Bool
     }
 
     private var mapping = BiDictionary<OpaqueWindowId, UInt32>()
@@ -56,13 +57,21 @@ final class NativeWindowIdentity {
     ) -> MacAppRefreshResult {
         pruning = []
         var statuses = snapshot.statuses
+        let deferTabs = snapshot.mouseDownDuringRead || mouseDown
+        if nativeTabs, deferTabs, !locked, snapshot.read == .complete {
+            // A click may hide a tab before its replacement can be registered (Alpha #4).
+            // Hold visibility until mouse-up, without resurrecting windows that actually closed.
+            for id in statuses.keys {
+                statuses[id] = prior.statuses[id] ?? .invisible
+            }
+        }
         let candidate = enumeration.record(
             &statuses,
             pendingAtStart: prior.pendingFocus,
             incomplete: snapshot.read != .complete,
             fingerprintPending: snapshot.fingerprintPending,
             nativeTabs: nativeTabs,
-            mouseDown: mouseDown,
+            mouseDown: deferTabs,
         ) { [mapping] background, frontmost in
             guard !locked, nativeTabFingerprintsMatch(snapshot.fingerprints[background], snapshot.fingerprints[frontmost]) else { return false }
             let source = mapping.backward[background].flatMap { Window.get(byId: $0) }

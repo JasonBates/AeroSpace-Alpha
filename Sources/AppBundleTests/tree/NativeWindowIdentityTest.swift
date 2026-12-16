@@ -13,15 +13,52 @@ final class NativeWindowIdentityTest: XCTestCase {
     private func read(
         _ statuses: [UInt32: WindowLifeStatus], after prior: NativeWindowIdentity.BeforeRead? = nil,
         read: WindowListRead = .complete, pending: Set<UInt32> = [], writes: [OpaqueWindowId] = [], locked: Bool = false,
+        mouseDownDuringRead: Bool = false, nativeTabs: Bool = true,
     ) -> MacAppRefreshResult {
         let fingerprint = AxNativeTabGroupFingerprint(axSubrole: "AXStandardWindow", hasCloseButton: true, hasFullscreenButton: true, hasMinimizeButton: true)
         let snapshot = NativeWindowIdentity.Snapshot(
             statuses: statuses, read: read, fingerprints: statuses.mapValues { _ in fingerprint }, fingerprintPending: pending,
+            mouseDownDuringRead: mouseDownDuringRead,
         )
         return identity.reconcile(
-            snapshot, after: prior ?? identity.beforeRead, nativeTabs: true, mouseDown: false,
+            snapshot, after: prior ?? identity.beforeRead, nativeTabs: nativeTabs, mouseDown: false,
             locked: locked, pendingWrites: writes, cancelFrameWrite: { cancelled.append($0) },
         )
+    }
+
+    func testTabClickReleasedBeforeReconciliationKeepsTheOriginalSlot() throws {
+        read([100: .alive])
+        let logical = try XCTUnwrap(identity.logicalId(of: 100))
+        let workspace = Workspace.get(byName: "other")
+        let window = TestWindow.new(id: logical, parent: workspace.rootTilingContainer)
+        // The worker delayed registration of the new tab. The main actor sees the button up.
+        let pressed = read([100: .invisible], writes: [logical], mouseDownDuringRead: true)
+        XCTAssertEqual(pressed.windows, [logical: .alive])
+        XCTAssertTrue(cancelled.isEmpty)
+        let released = read([100: .invisible, 200: .alive], writes: [logical])
+        XCTAssertEqual(released.windows, [logical: .alive])
+        XCTAssertEqual(identity.nativeId(of: logical), 200)
+        XCTAssertTrue(window.nodeWorkspace === workspace)
+        XCTAssertEqual(cancelled, [logical])
+    }
+
+    func testTabPressHoldsBothVisibilitiesWithoutRevivingClosedWindows() throws {
+        read([100: .alive, 200: .invisible, 300: .alive])
+        let first = try XCTUnwrap(identity.logicalId(of: 100))
+        let second = try XCTUnwrap(identity.logicalId(of: 200))
+        let closed = try XCTUnwrap(identity.logicalId(of: 300))
+        let pressed = read([100: .invisible, 200: .alive], writes: [closed], mouseDownDuringRead: true)
+        XCTAssertEqual(pressed.windows, [first: .alive, second: .invisible])
+        XCTAssertEqual(cancelled, [closed])
+    }
+
+    func testClickDoesNotHoldVisibilityWhileLockedOrWithTabMatchingOff() throws {
+        read([100: .alive])
+        let logical = try XCTUnwrap(identity.logicalId(of: 100))
+        let locked = read([100: .invisible], locked: true, mouseDownDuringRead: true)
+        XCTAssertEqual(locked.windows[logical], .invisible)
+        let disabled = read([100: .alive], mouseDownDuringRead: true, nativeTabs: false)
+        XCTAssertEqual(disabled.windows[logical], .alive)
     }
 
     func testTabSwapCancelsSourceWriteAndOnlyPrunesIfFocusDidNotReturn() throws {

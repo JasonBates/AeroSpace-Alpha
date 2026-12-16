@@ -270,6 +270,9 @@ final class MacApp: AbstractApp {
         let prior = windowIdentity.beforeRead
         let snapshot = try await thread
             .runInLoop(.cancellable) { [pid, windows, axApp] job -> NativeWindowIdentity.Snapshot in
+                // A tab click can end while AXWindows is being read. Use the same decision for
+                // every registration in this batch and for tab reconciliation on the main actor.
+                let mouseDownAtStart = isLeftMouseButtonDown
                 var tracked = prior.retainingWindows(windows.threadGuarded)
                 let axWindowsResult: ResOrTimeout<[WindowIdAndAxUiElement]?> = requireCompleteEnumeration
                     ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
@@ -300,11 +303,12 @@ final class MacApp: AbstractApp {
                     }
                 }
                 let liveWindowIds = axWindows.map { Set($0.map(\.windowId)) }
+                let mouseDownDuringRead = mouseDownAtStart || isLeftMouseButtonDown
                 var fingerprintPending: Set<UInt32> = []
                 if !unresponsive {
                     fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
                         try job.checkCancellation()
-                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job).map { _ in () }
+                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job, mouseDown: mouseDownDuringRead).map { _ in () }
                     }
                 }
                 if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
@@ -327,6 +331,7 @@ final class MacApp: AbstractApp {
                     read: observation.read,
                     fingerprints: tracked.mapValues(\.fingerprint),
                     fingerprintPending: fingerprintPending,
+                    mouseDownDuringRead: mouseDownDuringRead,
                 )
             }
         windowsCount = snapshot.statuses.count
@@ -517,12 +522,13 @@ extension [UInt32: AxWindow] {
         _ axWindow: AXUIElement,
         _ pid: pid_t,
         _ job: RunLoopJob,
+        mouseDown: Bool = isLeftMouseButtonDown,
     ) throws -> ResOrTimeout<AxWindow?> {
         if let existing = self[id] { return .res(existing) }
         // Delay new window detection if mouse is down
         // It helps with apps that allow dragging their tabs out to create new windows
         // https://github.com/nikitabobko/AeroSpace/issues/1001
-        if isLeftMouseButtonDown { return .res(nil) }
+        if mouseDown { return .res(nil) }
 
         let window = try AxWindow.new(windowId: id, axWindow, pid, job)
         if case .res(let window?) = window { self[id] = window }
