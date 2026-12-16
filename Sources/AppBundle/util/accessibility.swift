@@ -43,7 +43,7 @@ private func showAccessibilityPermissionPrompt() {
         """
     alert.addButton(withTitle: "Open 'System Settings'")
     alert.addButton(withTitle: "Close")
-    NSApp.activate()
+    if #available(macOS 14, *) { NSApp.activate() }
     if alert.runModal() == .alertFirstButtonReturn,
        let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
     {
