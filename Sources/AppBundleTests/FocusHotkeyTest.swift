@@ -73,6 +73,46 @@ final class FocusHotkeyTest: XCTestCase {
         XCTAssertFalse(eligible())
     }
 
+    func testOnlyFreshConfirmedKeyboardActivationCanOmitTheEarlyLayout() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(1))
+        let root = globalFocus.workspace.rootTilingContainer
+        let first = day.open(in: root, app: TestApp(pid: 101))
+        let second = day.open(in: root, app: TestApp(pid: 102))
+        let oldHold = workspaceFocusHold
+        defer { workspaceFocusHold = oldHold }
+        workspaceFocusHold = nil
+        XCTAssertTrue(second.focusWindow())
+        try await globalFocus.workspace.layoutWorkspace()
+        let now = ContinuousClock.now
+        let hint = try XCTUnwrap(TileActivation(from: first, to: second, now: now))
+        func matches() -> Bool { hint.matches(pid: 102, observed: second, mouseDown: false, now: now) }
+        XCTAssertTrue(matches())
+        XCTAssertNil(TileActivation(from: first, to: first))
+        XCTAssertFalse(hint.matches(pid: nil, observed: second, mouseDown: false, now: now))
+        XCTAssertFalse(hint.matches(pid: 101, observed: second, mouseDown: false, now: now))
+        XCTAssertFalse(hint.matches(pid: 102, observed: nil, mouseDown: false, now: now))
+        XCTAssertFalse(hint.matches(pid: 102, observed: first, mouseDown: false, now: now))
+        XCTAssertFalse(hint.matches(pid: 102, observed: second, mouseDown: true, now: now))
+        XCTAssertFalse(hint.matches(pid: 102, observed: second, mouseDown: false, now: now.advanced(by: .seconds(1))))
+        workspaceFocusHold = WorkspaceFocusHold(workspaceName: globalFocus.workspace.name, since: .now)
+        XCTAssertFalse(matches())
+        workspaceFocusHold = nil
+        second.isFullscreen = true
+        XCTAssertFalse(matches())
+        second.isFullscreen = false
+        let id = second.nativeWindowIdForTest
+        second.nativeWindowIdForTest = 8888
+        XCTAssertFalse(matches())
+        second.nativeWindowIdForTest = id
+        XCTAssertTrue(matches())
+        second.setAxFrame(.zero, nil)
+        XCTAssertFalse(matches())
+        let remap = try XCTUnwrap(TileActivation(from: first, to: second, now: now))
+        second.invalidateNativeWindowGeometry()
+        try await globalFocus.workspace.layoutWorkspace()
+        XCTAssertFalse(remap.matches(pid: 102, observed: second, mouseDown: false, now: now))
+    }
+
     func testRepeatedDirectionalFocusRestoresFloatingWindowsAndTheirWeights() async throws {
         let day = LifecycleScenario(monitors: lifecycleMonitors(1))
         let workspace = globalFocus.workspace

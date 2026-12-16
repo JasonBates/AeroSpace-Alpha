@@ -98,7 +98,7 @@ func resetManipulatedWithMouseIfPossible() async throws {
     guard let windowId = MouseResizeSession.release() else { return }
     defer {
         if !isUnitTest {
-            scheduleCancellableCompleteRefreshSession(.resetManipulatedWithMouse, optimisticallyPreLayoutWorkspaces: true)
+            scheduleCancellableCompleteRefreshSession(.resetManipulatedWithMouse, earlyLayout: .always)
         }
     }
     // A dropped floating window belongs to the monitor it was dropped on. The rebinding during the

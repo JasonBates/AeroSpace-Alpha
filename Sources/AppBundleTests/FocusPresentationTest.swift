@@ -7,6 +7,22 @@ import XCTest
 final class FocusPresentationTest: XCTestCase {
     override func setUp() async throws { setUpWorkspacesForTests() }
 
+    func testInvisibleBordersSkipWindowQueriesButDragsCanCrossOntoAnEnabledScreen() {
+        var settings = Config()
+        XCTAssertFalse(settings.canDrawFocusBorder)
+        settings.focusedWindowBorder = true
+        settings.focusedWindowBorderWidth = .constant(0)
+        XCTAssertFalse(settings.canDrawFocusBorder)
+        settings.focusedWindowBorderWidth = .perMonitor([PerMonitorValue(description: .main, value: 0)], default: 0)
+        XCTAssertFalse(settings.canDrawFocusBorder)
+        settings.focusedWindowBorderWidth = .perMonitor([PerMonitorValue(description: .main, value: 0)], default: 3)
+        XCTAssertTrue(settings.canDrawFocusBorder)
+        settings.focusedWindowBorderWidth = .perMonitor([PerMonitorValue(description: .secondary, value: 4)], default: 0)
+        XCTAssertTrue(settings.canDrawFocusBorder)
+        settings.focusedWindowBorderOpacity = 0
+        XCTAssertFalse(settings.canDrawFocusBorder)
+    }
+
     func testBorderClearsTheDimmerOnlyInFocusMode() {
         let active = FocusOverlays.borderLevel(inFocusMode: true)
         XCTAssertEqual(active.rawValue, FocusOverlays.backdropLevel.rawValue + 1)

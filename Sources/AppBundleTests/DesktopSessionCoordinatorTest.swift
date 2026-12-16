@@ -215,6 +215,25 @@ final class DesktopSessionCoordinatorTest: XCTestCase {
         XCTAssertTrue(desktopSessions.isIdle)
     }
 
+    func testBulkReportLetsASupersedingRefreshFinishWithoutStartingAnotherLayout() async throws {
+        setUpWorkspacesForTests()
+        let before = refreshTotals
+        let args = ["list-workspaces", "--all"]
+        let command = try XCTUnwrap(parseCommand(args).cmdOrNil)
+        let request = ClientRequest(args: args, stdin: "", windowId: nil, workspace: nil)
+        desktopSessions.schedule(.event) {
+            desktopSessions.schedule(.event) {
+                await Task.yield()
+                XCTAssertFalse(Task.isCancelled)
+                TestWindow.new(id: 1, parent: Workspace.get(byName: "replacement").rootTilingContainer)
+            }
+        }
+        let result = try await runSocketCommand(command, request, .forceRun)
+        XCTAssertTrue(result.stdout.split(separator: "\n").contains("replacement"))
+        XCTAssertTrue(desktopSessions.isIdle)
+        XCTAssertEqual(refreshTotals, before)
+    }
+
     func testHealthQuerySkipsDesktopSessionsAndCallbackExecution() async throws {
         let before = refreshTotals
         let command = try XCTUnwrap(parseCommand(["debug-windows", "--health"]).cmdOrNil)

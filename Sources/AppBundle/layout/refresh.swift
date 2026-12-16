@@ -5,17 +5,25 @@ import Common
 let desktopSessions = DesktopSessionCoordinator()
 @MainActor var activeRefreshTask: Task<Void, Never>? { desktopSessions.active }
 
+enum EarlyLayout {
+    case none
+    case always
+    case activation(pid_t?)
+}
+
+@MainActor private var pendingTileActivation: TileActivation?
+
 @MainActor
 func scheduleCancellableCompleteRefreshSession(
     _ event: RefreshSessionEvent,
-    optimisticallyPreLayoutWorkspaces: Bool = false,
+    earlyLayout: EarlyLayout = .none,
     request: DesktopSessionCoordinator.Request = .event,
 ) {
     desktopSessions.schedule(request) {
         await runHeavyCompleteRefreshSession(
             event,
             assumeCancellable: true,
-            optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
+            earlyLayout: earlyLayout,
         )
     }
 }
@@ -40,7 +48,7 @@ private func runHeavyCompleteRefreshSession(
     _ event: RefreshSessionEvent,
     assumeCancellable: Bool,
     layoutWorkspaces shouldLayoutWorkspaces: Bool = true,
-    optimisticallyPreLayoutWorkspaces: Bool = false,
+    earlyLayout: EarlyLayout = .none,
 ) async {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
@@ -48,9 +56,22 @@ private func runHeavyCompleteRefreshSession(
     refreshRetries.sessionStarted()
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
-            try await syncFocusFromMacOs(.cancellable)
+            let observed = try await syncFocusFromMacOs(.cancellable)
 
-            if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
+            // Always reconcile and lay out after enumeration. Only the optional
+            // first pass can be redundant when macOS confirms our keyboard focus.
+            if shouldLayoutWorkspaces {
+                switch earlyLayout {
+                    case .none: break
+                    case .always: try await layoutWorkspaces()
+                    case .activation(let pid):
+                        let handoff = pendingTileActivation
+                        pendingTileActivation = nil
+                        if handoff?.matches(pid: pid, observed: observed, mouseDown: isLeftMouseButtonDown) != true {
+                            try await layoutWorkspaces()
+                        }
+                }
+            }
 
             await refreshModel_nonCancellable()
             try await refresh()
@@ -118,7 +139,8 @@ private func performLightSession<T>(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     return try await $refreshSessionEvent.withValue(event) {
-        try await syncFocusFromMacOs(.cancellable)
+        pendingTileActivation = nil
+        _ = try await syncFocusFromMacOs(.cancellable)
         let focusBefore = globalFocus.windowOrNil
 
         await refreshModel_nonCancellable()
@@ -130,7 +152,10 @@ private func performLightSession<T>(
         // setFocus already moved the border. For two visible tiles, give macOS
         // the window now and leave unrelated geometry to the scheduled refresh.
         let immediate = directionalFocus && canFocusBeforeLayout(from: focusBefore, to: focusAfter)
-        if immediate { focusAfter?.nativeFocus() }
+        if immediate, let focusBefore, let focusAfter {
+            pendingTileActivation = TileActivation(from: focusBefore, to: focusAfter)
+            focusAfter.nativeFocus()
+        }
         updateTrayText()
         SecureInputPanel.shared.refresh()
         if !event.isFocusFollowsMouse && !immediate { try await layoutWorkspaces() }
@@ -139,6 +164,36 @@ private func performLightSession<T>(
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
+    }
+}
+
+/// One short-lived hint for a cross-app handoff. Never retain the windows or
+/// reuse a frame observation. Late activations take the ordinary two passes.
+@MainActor
+struct TileActivation {
+    private weak var source: Window?
+    private weak var target: Window?
+    private let nativeId: UInt32
+    private let generation: Int
+    private let revision: Int
+    private let deadline: ContinuousClock.Instant
+
+    init?(from source: Window, to target: Window, now: ContinuousClock.Instant = .now) {
+        guard source.app.pid != target.app.pid, let nativeId = target.nativeWindowId else { return nil }
+        self.source = source
+        self.target = target
+        self.nativeId = nativeId
+        generation = target.nativeGeometryGeneration
+        revision = target.frameWriteRevision
+        deadline = now.advanced(by: .milliseconds(250))
+    }
+
+    func matches(pid: pid_t?, observed: Window?, mouseDown: Bool, now: ContinuousClock.Instant = .now) -> Bool {
+        guard !mouseDown, now < deadline, let target, target.app.pid == pid,
+              observed === target, globalFocus.windowOrNil === target, workspaceFocusHold == nil,
+              target.nativeWindowId == nativeId, target.nativeGeometryGeneration == generation,
+              target.frameWriteRevision == revision else { return false }
+        return canFocusBeforeLayout(from: source, to: target)
     }
 }
 

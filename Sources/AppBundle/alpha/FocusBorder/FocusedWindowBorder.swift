@@ -1,6 +1,18 @@
 import AppKit
 import Common
 
+extension Config {
+    /// Decide before asking WindowServer. A per-display border can become visible
+    /// during a drag, so retain tracking if any configured width can draw.
+    var canDrawFocusBorder: Bool {
+        guard focusedWindowBorder, focusedWindowBorderOpacity > 0 else { return false }
+        switch focusedWindowBorderWidth {
+            case .constant(let width): return width > 0
+            case .perMonitor(let overrides, let fallback): return fallback > 0 || overrides.contains { $0.value > 0 }
+        }
+    }
+}
+
 /// A transparent, click-through overlay panel that draws a coloured border around the focused window.
 /// A native replacement for JankyBorders for the common "highlight the focused window" case.
 /// Upstream PR #2107, reworked here for speed: the frame comes from the WindowServer rather than an
@@ -15,7 +27,7 @@ final class FocusedWindowBorder {
 
     /// Redraw for the current focus and config. Cheap: one WindowServer query, no AX.
     func refresh(level: NSWindow.Level) {
-        guard config.focusedWindowBorder,
+        guard config.canDrawFocusBorder,
               let window = globalFocus.windowOrNil,
               window.visualWorkspace?.isVisible == true,
               let placement = FocusBorderPlacement(window: window, draggedId: currentlyManipulatedWithMouseWindowId),
@@ -78,6 +90,7 @@ final class FocusedWindowBorder {
     }
 
     func hide() {
+        guard owner != nil else { return }
         recheck?.cancel()
         recheck = nil
         owner = nil

@@ -23,9 +23,16 @@ final class FocusDimmer {
         for (index, screen) in screens.enumerated() {
             if index == panels.count { panels.append(FocusDimPanel(level: panelLevel)) }
             let panel = panels[index]
-            panel.setFrame(screen.frame, display: true)
-            panel.dimmingView.hole = backdrop.cutout(on: screen.frame, bounds: panel.dimmingView.bounds)
+            let frame = screen.frame
+            let frameChanged = panel.frame != frame
+            if frameChanged { panel.setFrame(frame, display: false) }
             let wasVisible = panel.isVisible
+            // Compute the hole against the resized content view before scheduling a single redraw.
+            let view = panel.dimmingView
+            let cutout = backdrop.cutout(on: frame, bounds: view.bounds)
+            if needsDimmerRedraw(from: view.hole, to: cutout, panelFrameChanged: frameChanged, wasVisible: wasVisible) {
+                view.hole = cutout
+            }
             if !wasVisible {
                 panel.alphaValue = 0
             }
@@ -79,10 +86,19 @@ private final class FocusDimPanel: NSPanel {
     }
 }
 
+func needsDimmerRedraw(from oldCutout: CGRect, to newCutout: CGRect, panelFrameChanged: Bool, wasVisible: Bool) -> Bool {
+    panelFrameChanged || !wasVisible || oldCutout != newCutout
+}
+
 @MainActor
 private final class FocusDimmingView: NSView {
     var hole: CGRect = .null {
         didSet { needsDisplay = true }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {

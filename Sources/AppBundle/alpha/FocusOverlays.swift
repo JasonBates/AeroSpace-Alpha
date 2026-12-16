@@ -94,7 +94,7 @@ final class FocusOverlays {
     /// AX movement notifications are too sparse for drags. Only the border follows
     /// the WindowServer at 60 Hz. A queued callback must not outlive its gesture.
     func startTracking() {
-        guard !isUnitTest, TrayMenuModel.shared.isEnabled, config.focusedWindowBorder, trackingTimer == nil else { return }
+        guard !isUnitTest, TrayMenuModel.shared.isEnabled, config.canDrawFocusBorder, trackingTimer == nil else { return }
         let generation = trackingGeneration
         trackingTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             Task.startUnstructured { @MainActor in
