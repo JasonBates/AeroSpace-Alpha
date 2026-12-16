@@ -38,7 +38,7 @@ the normal tiling area. Both modes support resizing from the keyboard.
 
 ## Multi-monitor focus and movement that work
 
-With "Displays have separate Spaces" on and an app open on two monitors, stock AeroSpace can focus the wrong window: you ask for the Ghostty window on the right monitor, macOS raises it, and your keystrokes go to the one on the left ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101), open since 2024). Alpha uses the SkyLight call from [PR #2179](https://github.com/nikitabobko/AeroSpace/pull/2179) to focus the requested native window across monitors. Around it:
+When the same app has windows on two monitors, macOS can give keyboard focus to the wrong one ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101)). Alpha uses SkyLight, a private macOS framework, to request a specific window. Starting with 2.4, Alpha does this for multi-window apps with either setting of “Displays have separate Spaces”.
 
 - Hidden windows on a middle monitor no longer flicker back into view, see [below](#hidden-windows-stay-hidden).
 - Reconfiguring displays, plugging in or waking, no longer crashes AeroSpace ([#2232](https://github.com/nikitabobko/AeroSpace/pull/2232)).

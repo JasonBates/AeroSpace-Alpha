@@ -4,7 +4,9 @@ Selected upstream pull requests included, adapted where noted. Credit belongs to
 
 | PR | Fixes |
 |---|---|
-| [#2179](https://github.com/nikitabobko/AeroSpace/pull/2179) | With separate Spaces per display, focus lands on the requested window of a multi-window app instead of one on another monitor ([#101](https://github.com/nikitabobko/AeroSpace/issues/101)). Adapted to the `MonitorInfo` rename. |
+| [#2179](https://github.com/nikitabobko/AeroSpace/pull/2179) and [#2399](https://github.com/nikitabobko/AeroSpace/pull/2399) | Target the requested window across monitors. Alpha 2.4 extends the existing guarded call to multi-window apps with separate Spaces turned off. It omits the extra 40 ms handoff in #2399. |
+| [#2389](https://github.com/nikitabobko/AeroSpace/pull/2389) | Restore keyboard focus if closing a window sent focus to the same app on another workspace. |
+| [#2464](https://github.com/nikitabobko/AeroSpace/pull/2464) | Skip macOS popups such as desktop widgets when restoring windows on quit. |
 | [#2174](https://github.com/nikitabobko/AeroSpace/pull/2174) | A window returns to its place in the layout after macOS native full screen. |
 | [#2201](https://github.com/nikitabobko/AeroSpace/pull/2201) | Focus is restored after a transient dialog closes. |
 | [#2348](https://github.com/nikitabobko/AeroSpace/pull/2348) | When a floating window such as a Touch ID or 1Password prompt closes, focus returns to the window used before it rather than the first window of the workspace ([discussion #2200](https://github.com/nikitabobko/AeroSpace/discussions/2200)). Complements #2201. |

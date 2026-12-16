@@ -104,7 +104,7 @@ Each section here is a summary. [docs/features.md](docs/features.md) has the ful
 
 ### Multi-monitor focus and movement
 
-With "Displays have separate Spaces" on and an app open on two monitors, stock AeroSpace can focus the wrong window: you ask for the terminal on the right monitor and your keystrokes go to the one on the left ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101), open since 2024). Alpha focuses the window you asked for.
+When you have terminals on two monitors, macOS can raise the one on the right and send your keystrokes to the one on the left ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101)). Starting with Alpha 2.4, Alpha asks macOS to focus the exact window with “Displays have separate Spaces” either on or off.
 
 Around that fix: a monitor that drops out and comes back gets its workspaces back; closing the lid, plugging in a display or waking the Mac re-tiles at once and does not crash; closing a window keeps you on its workspace; and switching workspace on one monitor no longer changes another. `move` can carry a window across monitors and wrap around the row. Tested daily on three side-by-side monitors and a laptop. [More](docs/features.md#multi-monitor-focus-and-movement-that-work).
 
@@ -161,6 +161,8 @@ Alpha combines fixes from upstream releases with selected pull requests. Credit 
 The [upstream fixes](docs/upstream-fixes.md) page links the original work and describes Alpha’s adaptations.
 
 ## Releases
+
+[Alpha 2.4 development notes](docs/releases/2.4.md) cover the changes since the published release.
 
 [AeroSpace Alpha 2.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.3) returns a window restored from the Dock to the screen it left, even when its workspace is gone. It builds on 2.2, which made everyday shortcuts faster, brought windows from other displays into Focus Mode and remembers more of your layout after a restart. Read the release notes for [2.3](docs/releases/2.3.md) and [2.2](docs/releases/2.2.md).
 

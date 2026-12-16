@@ -264,10 +264,11 @@ upstream window identity work, described under
   floating by `on-window-detected` no longer stays at its tile position.
 - [#2299](https://github.com/nikitabobko/AeroSpace/pull/2299): a cancelled
   focus request no longer steals focus from a newer one.
-- [#2179](https://github.com/nikitabobko/AeroSpace/pull/2179): with separate
-  Spaces per display, focus lands on the requested window of a multi-window app
-  rather than one on another monitor (issue #101). Adapted to the upstream
-  `Monitor` to `MonitorInfo` rename.
+- [#2179](https://github.com/nikitabobko/AeroSpace/pull/2179) and
+  [#2399](https://github.com/nikitabobko/AeroSpace/pull/2399) target the
+  requested window of a multi-window app across monitors. Alpha 2.4 uses
+  its existing guarded call with either Spaces setting. It omits the extra
+  private events and 40 ms delay for an already active app in #2399.
 - [#2201](https://github.com/nikitabobko/AeroSpace/pull/2201): restore focus
   after a transient dialog closes.
 - [#2348](https://github.com/nikitabobko/AeroSpace/pull/2348): when the last
