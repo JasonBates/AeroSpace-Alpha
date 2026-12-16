@@ -113,27 +113,31 @@ func runLightSession<T>(
 }
 
 /// Called inside the interactive session, after any queued config changes.
-/// A lone focus command needs no intermediate shell refresh or cache reset.
 @MainActor
 func performHotkey(_ commands: Shell<any Command>) async throws {
     guard TrayMenuModel.shared.isEnabled else { throw CancellationError() }
     if case .cmd(let command as FocusCommand) = commands, case .direction = command.args.target,
        case .empty = config.onFocusChanged
     {
-        try await performLightSession(.hotkeyBinding, directionalFocus: true) {
+        try await performLightSession(.hotkeyBinding, action: .directionalFocus) {
             _ = await command.run(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut)
         }
     } else {
-        try await performLightSession(.hotkeyBinding) {
+        // A lone layout shortcut runs Shell's cache reset and model refresh.
+        // Chained commands and callbacks keep their usual final refresh.
+        let action: LightSessionAction = if case .cmd(is LayoutCommand) = commands { .layout } else { .standard }
+        try await performLightSession(.hotkeyBinding, action: action) {
             _ = await commands.run(.defaultEnv, .emptyStdin)
         }
     }
 }
 
+private enum LightSessionAction { case standard, directionalFocus, layout }
+
 @MainActor
 private func performLightSession<T>(
     _ event: RefreshSessionEvent,
-    directionalFocus: Bool = false,
+    action: LightSessionAction = .standard,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
@@ -144,21 +148,23 @@ private func performLightSession<T>(
         let focusBefore = globalFocus.windowOrNil
 
         await refreshModel_nonCancellable()
+        let displays = action == .directionalFocus ? VisibleTileDisplays() : nil
         let result = try await body()
-        await refreshModel_nonCancellable()
+        if action != .layout { await refreshModel_nonCancellable() }
 
         let focusAfter = globalFocus.windowOrNil
 
-        // setFocus already moved the border. For two visible tiles, give macOS
-        // the window now and leave unrelated geometry to the scheduled refresh.
-        let immediate = directionalFocus && canFocusBeforeLayout(from: focusBefore, to: focusAfter)
+        // Cross-display focus can go first, but still run the full layout below.
+        // Only siblings can defer layout and omit a confirmed activation pass.
+        let siblings = action == .directionalFocus && canDeferTileLayout(from: focusBefore, to: focusAfter)
+        let immediate = siblings || displays?.canHandOff(from: focusBefore, to: focusAfter) == true
         if immediate, let focusBefore, let focusAfter {
-            pendingTileActivation = TileActivation(from: focusBefore, to: focusAfter)
+            if siblings { pendingTileActivation = TileActivation(from: focusBefore, to: focusAfter) }
             focusAfter.nativeFocus()
         }
         updateTrayText()
         SecureInputPanel.shared.refresh()
-        if !event.isFocusFollowsMouse && !immediate { try await layoutWorkspaces() }
+        if !event.isFocusFollowsMouse && !siblings { try await layoutWorkspaces() }
         if !immediate && focusBefore != focusAfter {
             focusAfter?.nativeFocus() // syncFocusToMacOs
         }
@@ -193,24 +199,56 @@ struct TileActivation {
               observed === target, globalFocus.windowOrNil === target, workspaceFocusHold == nil,
               target.nativeWindowId == nativeId, target.nativeGeometryGeneration == generation,
               target.frameWriteRevision == revision else { return false }
-        return canFocusBeforeLayout(from: source, to: target)
+        return canDeferTileLayout(from: source, to: target)
     }
 }
 
-/// Limit the shortcut to siblings in a plain tiled workspace. Accordion,
-/// fullscreen and mouse manipulation may change geometry.
 @MainActor
-func canFocusBeforeLayout(from source: Window?, to target: Window?) -> Bool {
-    guard let source, let target, source !== target,
-          let root = source.parent as? TilingContainer, root === target.parent, root.layout == .tiles,
+private func visibleTileWorkspace(_ window: Window) -> Workspace? {
+    guard let root = window.parent as? TilingContainer, root.layout == .tiles,
           let workspace = root.parent as? Workspace, workspace.isVisible,
-          !FocusMode.shared.isActive, currentlyManipulatedWithMouseWindowId == nil else { return false }
-    func isVisibleTile(_ window: Window) -> Bool {
-        guard window.lifeStatus == .alive, window.layoutReason == .standard, !window.isFullscreen,
-              !window.isAwaitingOnWindowDetected, !window.isHiddenInCorner else { return false }
-        return window.lastAppliedLayoutPhysicalRect != nil
+          !FocusMode.shared.isActive, currentlyManipulatedWithMouseWindowId == nil,
+          window.lifeStatus == .alive, window.layoutReason == .standard, !window.isFullscreen,
+          !window.isAwaitingOnWindowDetected, !window.isHiddenInCorner,
+          window.lastAppliedLayoutPhysicalRect != nil else { return nil }
+    return workspace
+}
+
+@MainActor
+func canDeferTileLayout(from source: Window?, to target: Window?) -> Bool {
+    guard let source, let target, source !== target, source.parent === target.parent else { return false }
+    return visibleTileWorkspace(source) != nil && visibleTileWorkspace(target) != nil
+}
+
+/// Snapshot only workspace placement. Never use a saved frame to move a window.
+/// A newly revealed workspace or a screen change needs layout before activation.
+@MainActor
+struct VisibleTileDisplays {
+    private let displays: [(Workspace, Rect)]
+
+    init?() {
+        guard case .empty = config.onFocusedMonitorChanged, !FocusMode.shared.isActive,
+              workspaceFocusHold == nil, currentlyManipulatedWithMouseWindowId == nil, !isLeftMouseButtonDown else { return nil }
+        displays = Workspace.all.compactMap { workspace in
+            guard workspace.isVisible, let screen = workspace.nodeMonitorInfo else { return nil }
+            return (workspace, screen.rect)
+        }
+        if displays.count < 2 { return nil }
     }
-    return isVisibleTile(source) && isVisibleTile(target)
+
+    func canHandOff(from source: Window?, to target: Window?) -> Bool {
+        guard let source, let target, workspaceFocusHold == nil, !isLeftMouseButtonDown,
+              let from = display(of: source), let to = display(of: target), from != to else { return false }
+        let screens = globalUnsortedMonitorInfos
+        return screens.contains { $0.rect == from } && screens.contains { $0.rect == to }
+    }
+
+    private func display(of window: Window) -> Rect? {
+        guard let workspace = visibleTileWorkspace(window), let screen = workspace.nodeMonitorInfo,
+              let frame = window.lastAppliedLayoutPhysicalRect, screen.rect.contains(frame.center),
+              displays.contains(where: { $0.0 === workspace && $0.1 == screen.rect }) else { return nil }
+        return screen.rect
+    }
 }
 
 enum RunSessionGuard: Sendable {
