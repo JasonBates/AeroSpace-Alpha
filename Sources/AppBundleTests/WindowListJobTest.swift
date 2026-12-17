@@ -53,12 +53,13 @@ final class WindowListJobTest: XCTestCase {
     func testCancellationBeforeSubmissionDoesNotRunWorker() async throws {
         let read = WindowListJob<Int>(interruptible: true)
         let task = Task.detached {
-            withUnsafeCurrentTask { $0?.cancel() }
+            while !Task.isCancelled { await Task.yield() }
             return try await read.run(on: .main) { _ in
                 XCTFail("A cancelled job ran")
                 return 1
             }
         }
+        task.cancel()
         do {
             _ = try await task.value
             XCTFail("Expected cancellation")
