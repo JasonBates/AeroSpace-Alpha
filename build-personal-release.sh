@@ -12,7 +12,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-base_version=0.22.1
+upstream_version="$(<upstream-version.txt)"
+if [[ ! "$upstream_version" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-Beta)?$ ]]; then
+    echo "Invalid upstream-version.txt (expected vX.Y.Z or vX.Y.Z-Beta)" >&2
+    exit 1
+fi
+base_version="${BASH_REMATCH[1]}"
 # Machine-specific values live outside the repository (personal-build.env.example):
 #   AEROSPACE_CODESIGN_IDENTITY  e.g. "Developer ID Application: Name (TEAMID)"
 #   AEROSPACE_LAPTOP             SSH host or alias for --laptop

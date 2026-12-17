@@ -246,7 +246,8 @@ focused-window-border-radius-by-app = { 'com.apple.mail' = 24 }
 ```
 
 Unlisted apps use the default radius. Radius values are non-negative macOS
-display points. Colour, thickness and inset still use the shared border settings.
+display points. Colour and inset apply to every window. Alpha 2.4 also lets
+you [set the border width by display](features.md#a-native-focused-window-border).
 
 ## Upstream pull requests included
 
@@ -572,7 +573,11 @@ hand-resolution notes, and nothing upstream is rewritten. The October 2026
 update was three merges (`23d5205`, `c419f4b`, `c736e8e`). The November 2026
 identity update merged upstream through `c960a8ac`. The December update
 merged through `cd5b6f50` and `167a0cf7`, reconciled the Accessibility
-timeout changes, then merged through `381b3e2b` (v0.22.1-Beta).
+timeout changes, then merged through `381b3e2b` (v0.22.1-Beta). Alpha 2.3
+shipped with the subsequent changes through `a35cf196`. The [Alpha 2.4
+development build](releases/2.4.md) merged `fe2dc612` (v0.22.2-Beta) for the
+macOS 27.3 permission changes, then `1bca9751` for Accessibility reads.
+Alpha still distinguishes a refused window change from one that timed out.
 
 Upstream's `.github/` carries automation for its own contribution policy: a
 workflow that closes and locks issues from anyone but its maintainers, one that
@@ -584,9 +589,19 @@ back, delete them again and keep Alpha's own `pull_request_template.md`. The
 should keep these after a merge: it skips commits that only touch Markdown or
 `docs/assets`, cancels a build that a newer push supersedes, runs on a
 schedule weekly instead of nightly, and builds on `macos-26` and `xcode-27`
-only (no `macos-15`, whose runners were too scarce). `rerun-unstarted.yml` is Alpha's own: it
-re-runs, at most twice, the jobs GitHub cancelled because no macOS runner
-picked them up.
+only. Keep `release.yml` on `xcode-27`, the runner that built 2.3 after
+`macos-26` jobs repeatedly expired in the queue. Alpha’s `rerun-unstarted.yml`
+retries jobs at most twice when GitHub cancels them because no macOS
+runner picked them up.
+
+When a merge includes a new upstream release, update
+[`upstream-version.txt`](../upstream-version.txt) to the latest included
+release tag, for example `v0.22.2-Beta`. Verify its commit is an ancestor
+of the build with `git merge-base --is-ancestor <commit> HEAD`.
+The release workflow uses the full tag because the fork can lack upstream
+tags. Personal builds use the numeric part, such as `0.22.2`, before the
+build label. Record any later upstream commits separately in the release
+notes and README.
 
 Other things to check after a merge:
 
