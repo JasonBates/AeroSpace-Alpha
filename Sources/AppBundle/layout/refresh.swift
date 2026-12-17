@@ -74,12 +74,12 @@ private func runHeavyCompleteRefreshSession(
             }
 
             await refreshModel_nonCancellable()
-            try await refresh()
+            let timedOut = try await refresh(background: assumeCancellable)
             gcMonitors()
 
             updateTrayText()
             SecureInputPanel.shared.refresh()
-            try await normalizeLayoutReason()
+            try await normalizeLayoutReason(skipping: timedOut)
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
     }
@@ -277,12 +277,14 @@ func refreshModel_nonCancellable() async {
 }
 
 @MainActor
-private func refresh() async throws {
+private func refresh(background: Bool) async throws -> Set<pid_t> {
     // Garbage collect terminated apps and windows before working with all windows
     let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     let mapping: [MacApp: MacAppRefreshResult] = try await MacApp
-        .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: frontmost)
+        .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: frontmost, background: background)
+    var timedOut: Set<pid_t> = []
     for (app, result) in mapping where result.shouldRetry {
+        if background && result.timedOut { timedOut.insert(app.pid) }
         scheduleEnumerationRetry(.app(app.pid))
     }
 
@@ -307,6 +309,7 @@ private func refresh() async throws {
 
     // Garbage collect workspaces after apps, because workspaces contain apps.
     Workspace.garbageCollectUnusedWorkspaces()
+    return timedOut
 }
 
 func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {

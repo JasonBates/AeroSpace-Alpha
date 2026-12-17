@@ -111,20 +111,10 @@ func runSocketCommand(_ command: any Command, _ request: ClientRequest, _ token:
         windowId: request.windowId.flattenOptional(),
         workspaceName: request.workspace.flattenOptional(),
     )
-    // A focus notification can replace the refresh that a bulk report is
-    // waiting for. Give that replacement one turn without cancelling it.
-    // Bound the wait so a stream of events cannot starve the client.
     let workspaceReport = (command as? ListWorkspacesCommand)?.args.filteringFlags.onMonitors == [.all]
     let windowReport = (command as? ListWindowsCommand)?.canReadSettledModel == true
     let report = workspaceReport || windowReport
-    if report, let active = desktopSessions.active {
-        await active.value
-        try Task.checkCancellation()
-        if active.isCancelled, let replacement = desktopSessions.active {
-            await replacement.value
-            try Task.checkCancellation()
-        }
-    }
+    if report { try await desktopSessions.waitForReport() }
     let result: CmdResult
     // Local diagnostics do not mutate the desktop. Even Shell.run would refresh the
     // model and invoke focus callbacks, perturbing the measurement.

@@ -215,7 +215,7 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor static func refreshAllAndGetAliveWindowIds(
-        frontmostAppBundleId: String?,
+        frontmostAppBundleId: String?, background: Bool,
     ) async throws -> [MacApp: MacAppRefreshResult] {
         for app in MacApp.allAppsMap.values { // gc dead apps
             try checkCancellation(.cancellable)
@@ -229,7 +229,8 @@ final class MacApp: AbstractApp {
         ) { group in
             @MainActor func refreshTheApp(_ app: MacApp) {
                 group.addTask { @Sendable @MainActor in
-                    return (MainActorRef.init(app), try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId))
+                    let snapshot = try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId, background: background)
+                    return (MainActorRef.init(app), snapshot)
                 }
             }
             // Register new apps
@@ -256,7 +257,9 @@ final class MacApp: AbstractApp {
         }
     }
 
-    @MainActor private func refreshAndGetAliveWindowIds(frontmostAppBundleId: String?, requireCompleteEnumeration: Bool = false) async throws -> MacAppRefreshResult {
+    @MainActor private func refreshAndGetAliveWindowIds(
+        frontmostAppBundleId: String?, requireCompleteEnumeration: Bool = false, background: Bool = false,
+    ) async throws -> MacAppRefreshResult {
         if isGone {
             await destroy()
             if requireCompleteEnumeration { throw LaunchWindowBaselineError.unavailable }
@@ -268,72 +271,73 @@ final class MacApp: AbstractApp {
         }
         let locked = frontmostAppBundleId == lockScreenAppBundleId
         let prior = windowIdentity.beforeRead
-        let snapshot = try await thread
-            .runInLoop(.cancellable) { [pid, windows, axApp] job -> NativeWindowIdentity.Snapshot in
-                // A tab click can end while AXWindows is being read. Use the same decision for
-                // every registration in this batch and for tab reconciliation on the main actor.
-                let mouseDownAtStart = isLeftMouseButtonDown
-                var tracked = prior.retainingWindows(windows.threadGuarded)
-                let axWindowsResult: ResOrTimeout<[WindowIdAndAxUiElement]?> = requireCompleteEnumeration
-                    ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
-                    : axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr).flattened()
-                let axWindows = axWindowsResult.valueOrNil()
-                // The normal refresh tolerates unavailable AX attributes. A launch baseline must
-                // distinguish a successful empty array from an unreadable/failed enumeration.
-                if requireCompleteEnumeration && axWindows == nil {
-                    throw LaunchWindowBaselineError.unavailable
-                }
-                var unresponsive = if case .timeout = axWindowsResult { true } else { false }
-                var windowServerWindowIds: Set<UInt32>?
-                var isWindowServerQueried = false
-                if !locked {
-                    tracked = try tracked.filter { entry in
-                        try job.checkCancellation()
-                        return isTrackedWindowAlive(
-                            isAppUnresponsive: &unresponsive,
-                            containingWindowId: { entry.value.ax.containingNativeWindowId() },
-                            windowStillExists: {
-                                if !isWindowServerQueried {
-                                    windowServerWindowIds = getWindowServerWindowIds(ownerPid: pid)
-                                    isWindowServerQueried = true
-                                }
-                                return windowServerWindowIds?.contains(entry.key)
-                            },
-                        )
-                    }
-                }
-                let liveWindowIds = axWindows.map { Set($0.map(\.windowId)) }
-                let mouseDownDuringRead = mouseDownAtStart || isLeftMouseButtonDown
-                var fingerprintPending: Set<UInt32> = []
-                if !unresponsive {
-                    fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
-                        try job.checkCancellation()
-                        return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job, mouseDown: mouseDownDuringRead).map { _ in () }
-                    }
-                }
-                if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
-                    attributeSucceeded: axWindows != nil,
-                    enumerated: liveWindowIds,
-                    tracked: Set(tracked.keys),
-                ) {
-                    throw LaunchWindowBaselineError.unavailable
-                }
-                windows.threadGuarded = tracked
-                let observation = WindowListRead.observe(
-                    tracked: tracked.keys,
-                    enumerated: liveWindowIds,
-                    previous: prior.statuses,
-                    unresponsive: unresponsive,
-                    locked: locked,
-                )
-                return NativeWindowIdentity.Snapshot(
-                    statuses: observation.statuses,
-                    read: observation.read,
-                    fingerprints: tracked.mapValues(\.fingerprint),
-                    fingerprintPending: fingerprintPending,
-                    mouseDownDuringRead: mouseDownDuringRead,
-                )
+        let read = WindowListJob<NativeWindowIdentity.Snapshot>(interruptible: background)
+        let snapshot = try await read.run(on: thread) { [pid, windows, axApp] job in
+            // A tab click can end while AXWindows is being read. Use the same decision for
+            // every registration in this batch and for tab reconciliation on the main actor.
+            let mouseDownAtStart = isLeftMouseButtonDown
+            var tracked = prior.retainingWindows(windows.threadGuarded)
+            let axWindowsResult: ResOrTimeout<[WindowIdAndAxUiElement]?> = requireCompleteEnumeration
+                ? axApp.threadGuarded.getIndividual(Ax.launchBaselineWindowsAttr)
+                : axApp.threadGuarded.getIndividual(Ax.windowsReportingTimeoutsAttr).flattened()
+            let axWindows = axWindowsResult.valueOrNil()
+            // The normal refresh tolerates unavailable AX attributes. A launch baseline must
+            // distinguish a successful empty array from an unreadable/failed enumeration.
+            if requireCompleteEnumeration && axWindows == nil {
+                throw LaunchWindowBaselineError.unavailable
             }
+            var unresponsive = if case .timeout = axWindowsResult { true } else { false }
+            var windowServerWindowIds: Set<UInt32>?
+            var isWindowServerQueried = false
+            if !locked {
+                tracked = try tracked.filter { entry in
+                    try job.checkCancellation()
+                    return isTrackedWindowAlive(
+                        isAppUnresponsive: &unresponsive,
+                        containingWindowId: { entry.value.ax.containingNativeWindowId() },
+                        windowStillExists: {
+                            if !isWindowServerQueried {
+                                windowServerWindowIds = getWindowServerWindowIds(ownerPid: pid)
+                                isWindowServerQueried = true
+                            }
+                            return windowServerWindowIds?.contains(entry.key)
+                        },
+                    )
+                }
+            }
+            try read.beginChanges()
+            let liveWindowIds = axWindows.map { Set($0.map(\.windowId)) }
+            let mouseDownDuringRead = mouseDownAtStart || isLeftMouseButtonDown
+            var fingerprintPending: Set<UInt32> = []
+            if !unresponsive {
+                fingerprintPending = try registerEnumeratedWindows(axWindows ?? []) { id, window in
+                    try job.checkCancellation()
+                    return try tracked.getOrRegisterAxWindow(windowId: id, window, pid, job, mouseDown: mouseDownDuringRead).map { _ in () }
+                }
+            }
+            if requireCompleteEnumeration && !launchWindowEnumerationIsComplete(
+                attributeSucceeded: axWindows != nil,
+                enumerated: liveWindowIds,
+                tracked: Set(tracked.keys),
+            ) {
+                throw LaunchWindowBaselineError.unavailable
+            }
+            windows.threadGuarded = tracked
+            let observation = WindowListRead.observe(
+                tracked: tracked.keys,
+                enumerated: liveWindowIds,
+                previous: prior.statuses,
+                unresponsive: unresponsive,
+                locked: locked,
+            )
+            return NativeWindowIdentity.Snapshot(
+                statuses: observation.statuses,
+                read: observation.read,
+                fingerprints: tracked.mapValues(\.fingerprint),
+                fingerprintPending: fingerprintPending,
+                mouseDownDuringRead: mouseDownDuringRead,
+            )
+        }
         windowsCount = snapshot.statuses.count
         for id in snapshot.fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
         let snapshotResult = windowIdentity.reconcile(

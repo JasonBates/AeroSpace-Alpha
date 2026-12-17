@@ -6,6 +6,7 @@ struct MacAppRefreshResult: Sendable {
     /// An incomplete observation cannot prove a new window or tab swap.
     let incomplete: Bool
     let shouldRetry: Bool
+    let timedOut: Bool
     let deferredTabSource: UInt32?
 
     @MainActor func reconcileFocus(for app: any AbstractApp) {
@@ -16,7 +17,7 @@ struct MacAppRefreshResult: Sendable {
         _ = setFocus(to: focus.workspace.toLiveFocus())
     }
 
-    static let empty = MacAppRefreshResult(windows: [:], incomplete: false, shouldRetry: false, deferredTabSource: nil)
+    static let empty = MacAppRefreshResult(windows: [:], incomplete: false, shouldRetry: false, timedOut: false, deferredTabSource: nil)
 }
 
 /// Tracks the enumerated windows that aren't tracked yet. A window whose native tab fingerprint couldn't be read
@@ -92,7 +93,7 @@ struct WindowEnumerationState {
         }
         return MacAppRefreshResult(
             windows: windows, incomplete: read != .complete || pendingFocus != nil,
-            shouldRetry: shouldRetry, deferredTabSource: deferredTabSource,
+            shouldRetry: shouldRetry, timedOut: read == .timedOut, deferredTabSource: deferredTabSource,
         )
     }
 

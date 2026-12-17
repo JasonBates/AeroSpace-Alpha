@@ -1,20 +1,24 @@
 import Common
+import Foundation
 
 @MainActor
-func normalizeLayoutReason() async throws {
+func normalizeLayoutReason(skipping timedOut: Set<pid_t> = []) async throws {
+    // An app retry is already scheduled. Preserve its native state for this
+    // pass instead of waiting for another timeout per window on the same worker.
     for workspace in Workspace.all {
-        let windows: [Window] = workspace.allLeafWindowsRecursive
-        try await _normalizeLayoutReason(workspace: workspace, windows: windows)
+        let windows = workspace.allLeafWindowsRecursive
+        try await _normalizeLayoutReason(workspace: workspace, windows: windows, skipping: timedOut)
     }
-    for window in macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self) {
+    for window in macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self) where !timedOut.contains(window.app.pid) {
         try await _normalizeLayoutReason(workspace: unminimizeWorkspace(for: window), windows: [window])
     }
-    try await validateStillPopups()
+    try await validateStillPopups(skipping: timedOut)
 }
 
-@MainActor private func validateStillPopups() async throws {
+@MainActor private func validateStillPopups(skipping timedOut: Set<pid_t>) async throws {
     for node in macosPopupWindowsContainer.children {
         let popup = (node as! MacWindow)
+        if timedOut.contains(popup.app.pid) { continue }
         let windowLevel = try await popup.getWindowLevel(.cancellable)
         switch popupRevalidation(isWindow: try await popup.isWindowHeuristic(windowLevel, .cancellable)) {
             case .promote: break
@@ -33,9 +37,9 @@ func normalizeLayoutReason() async throws {
     }
 }
 
-@MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
+@MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window], skipping timedOut: Set<pid_t> = []) async throws {
     let cm = CancellationMode.cancellable
-    let liveWindows = windows.filter { $0.lifeStatus == .alive }
+    let liveWindows = windows.filter { $0.lifeStatus == .alive && !timedOut.contains($0.app.pid) }
     let states = try await liveWindows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
     for (window, result) in zip(liveWindows, states) {
         guard let state = confirmedNativeState(result, for: window, in: workspace) else { continue }

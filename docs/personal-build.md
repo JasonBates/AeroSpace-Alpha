@@ -475,6 +475,18 @@ position or final size. A change of tab or a newer frame invalidates a late
 failure. An app that reports success while ignoring a move can still leave
 its window misplaced.
 
+A cancelled background refresh can stop waiting while an app is still
+answering a window-list read. The app’s worker discards the late result
+before it can change subscriptions or window identities. If registration
+has started, the session waits for cleanup as usual. An app that timed out
+keeps its native window state for this pass and gets the existing retry.
+Startup, launch checks and direct focus reads keep their original ordering.
+
+Bulk workspace and window reports that can use the settled tree wait for
+up to one command and two refreshes, then use the normal command queue
+if the desktop is still busy. This avoids a second layout when a workspace
+bar requests an inventory during a shortcut.
+
 Startup keeps the normal macOS Accessibility timeout until the saved layout
 has been restored. After that, Alpha waits up to one second per request.
 When quitting, Alpha waits up to half a second per window operation and

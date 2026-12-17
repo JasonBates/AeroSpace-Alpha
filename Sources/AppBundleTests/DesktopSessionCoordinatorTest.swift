@@ -234,6 +234,65 @@ final class DesktopSessionCoordinatorTest: XCTestCase {
         XCTAssertEqual(refreshTotals, before)
     }
 
+    func testBulkReportsArrivingDuringACommandReadItsSettledReplacement() async throws {
+        for args in [
+            ["list-workspaces", "--all", "--json", "--format", "%{monitor-id} %{workspace} %{workspace-is-focused} %{workspace-is-visible}"],
+            ["list-windows", "--all", "--json", "--format", "%{workspace} %{app-name} %{app-bundle-id} %{window-id}"],
+        ] {
+            setUpWorkspacesForTests()
+            let before = refreshTotals
+            let command = try XCTUnwrap(parseCommand(args).cmdOrNil)
+            let request = ClientRequest(args: args, stdin: "", windowId: nil, workspace: nil)
+            var answer: ServerAnswer?
+            let reader = try await desktopSessions.runInteractive {
+                var started = false
+                let reader = Task.startUnstructured { @MainActor in
+                    started = true
+                    answer = try await runSocketCommand(command, request, .forceRun)
+                }
+                while !started { await Task.yield() }
+                XCTAssertNil(answer)
+                desktopSessions.schedule(.event) {
+                    desktopSessions.schedule(.event) {
+                        await Task.yield()
+                        XCTAssertFalse(Task.isCancelled)
+                        TestWindow.new(id: 1, parent: Workspace.get(byName: "settled").rootTilingContainer)
+                    }
+                }
+                return reader
+            }
+            try await reader.value
+            let result = try XCTUnwrap(answer)
+            XCTAssertEqual(result.exitCode, 0)
+            let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [[String: Any]])
+            XCTAssertTrue(rows.contains { $0["workspace"] as? String == "settled" })
+            XCTAssertTrue(desktopSessions.isIdle)
+            XCTAssertEqual(refreshTotals, before)
+        }
+    }
+
+    func testReportCancellationReleasesReaderWhileOwnerIsStillRunning() async throws {
+        let scheduler = DesktopSessionCoordinator()
+        try await scheduler.runInteractive {
+            var started = false
+            let reader = Task.startUnstructured { @MainActor in
+                started = true
+                try await scheduler.waitForReport()
+                XCTFail("Cancelled report resumed normally")
+            }
+            while !started { await Task.yield() }
+            reader.cancel()
+            do {
+                try await reader.value
+                XCTFail("Cancelled report succeeded")
+            } catch {
+                XCTAssertTrue(error is CancellationError)
+            }
+        }
+        try await scheduler.waitForReport()
+        XCTAssertTrue(scheduler.isIdle)
+    }
+
     func testHealthQuerySkipsDesktopSessionsAndCallbackExecution() async throws {
         let before = refreshTotals
         let command = try XCTUnwrap(parseCommand(["debug-windows", "--health"]).cmdOrNil)

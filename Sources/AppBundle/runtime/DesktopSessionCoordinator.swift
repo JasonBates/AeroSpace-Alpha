@@ -17,10 +17,32 @@ final class DesktopSessionCoordinator {
     private var pending: Refresh?
     private var interactive = false
     private var waiters = OrderedDictionary<UniqueToken, CheckedContinuation<Void, any Error>>()
+    private var reportWakeup: AwaitableOneTimeBroadcastLatch?
 
     // A refresh can yield while a window is temporarily unbound. Only a
     // synchronous read on the main actor can use this check without racing.
     var isIdle: Bool { !interactive && active == nil && pending == nil }
+
+    /// A bulk read can arrive during a command, its refresh, or a replacement
+    /// refresh. Observe those handoffs without cancelling work or taking a FIFO
+    /// slot. Under sustained churn the caller falls back to a normal session.
+    func waitForReport() async throws {
+        var waitedForCommand = false
+        var remainingRefreshes = 2
+        while !isIdle {
+            if interactive {
+                guard !waitedForCommand else { return }
+                waitedForCommand = true
+            } else {
+                guard remainingRefreshes > 0 else { return }
+                remainingRefreshes -= 1
+            }
+            let wakeup = reportWakeup ?? AwaitableOneTimeBroadcastLatch()
+            reportWakeup = wakeup
+            try await wakeup.await(.cancellable)
+            try Task.checkCancellation()
+        }
+    }
 
     func schedule(_ request: Request, _ refresh: @escaping @MainActor () async -> Void) {
         switch request {
@@ -70,6 +92,10 @@ final class DesktopSessionCoordinator {
 
     private func startNextIfIdle() {
         guard !interactive, active == nil else { return }
+        if let wakeup = reportWakeup {
+            reportWakeup = nil
+            Task.startUnstructured { await wakeup.signalToAll() }
+        }
         if !waiters.isEmpty {
             // Reserve the slot before resuming so a new arrival cannot jump the queue.
             interactive = true
