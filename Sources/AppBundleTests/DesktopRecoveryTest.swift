@@ -12,6 +12,59 @@ final class DesktopRecoveryTest: XCTestCase {
         }
     }
 
+    func testUnlockReappliesTilesAfterDisplayReconnectAndLateWindowMovement() async throws {
+        let workspace = globalFocus.workspace
+        let left = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        let right = TestWindow.new(id: 2, parent: workspace.rootTilingContainer)
+        setMonitorInfosForTests(lifecycleMonitors(1))
+        try await workspace.layoutWorkspace()
+        let display = LifecycleMonitor(
+            monitorAppKitNsScreenScreensId: 5, name: "External",
+            rect: Rect(topLeftX: 0, topLeftY: 0, width: 3008, height: 1692), isMain: true,
+        )
+        setMonitorInfosForTests([display])
+        config.adaptiveLayout.enabled = .constant(true)
+        try await workspace.layoutWorkspace()
+        let target = try XCTUnwrap(left.lastAppliedLayoutPhysicalRect)
+        let neighbor = try XCTUnwrap(right.lastAppliedLayoutPhysicalRect)
+
+        // macOS moved one native window while locked. An ordinary layout still sees a cache hit.
+        let displaced = Point(x: 1000, y: 60)
+        left.setAxFrame(displaced, target.size)
+        try await workspace.layoutWorkspace()
+        let before = try await left.getAxRect(.nonCancellable)
+        XCTAssertEqual(before?.topLeftCorner, displaced)
+
+        // Keep synthetic notifications inside this test process.
+        let distributed = NotificationCenter()
+        let immediate = XCTestExpectation(description: "Unlock schedules an early layout")
+        let settled = XCTestExpectation(description: "Recheck after the unlock animation")
+        GlobalObserver.observeScreenChanges(workspace: NotificationCenter(), application: NotificationCenter(), distributed: distributed) { name, early in
+            XCTAssertEqual(name, "com.apple.screenIsUnlocked")
+            XCTAssertNil(left.lastAppliedLayoutPhysicalRect)
+            XCTAssertNil(right.lastAppliedLayoutPhysicalRect)
+            switch early {
+                case .always: immediate.fulfill()
+                case .none: settled.fulfill()
+                case .activation: XCTFail("Unlock must not depend on app activation")
+            }
+        }
+        distributed.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+        await fulfillment(of: [immediate], timeout: 2)
+        try await workspace.layoutWorkspace()
+        let restored = try await left.getAxRect(.nonCancellable)
+        XCTAssertEqual(restored, target)
+
+        left.setAxFrame(displaced, target.size)
+        await fulfillment(of: [settled], timeout: 3)
+        try await workspace.layoutWorkspace()
+        let finalLeft = try await left.getAxRect(.nonCancellable)
+        let finalRight = try await right.getAxRect(.nonCancellable)
+        XCTAssertEqual(finalLeft, target)
+        XCTAssertEqual(finalRight, neighbor)
+        XCTAssertEqual(workspace.rootTilingContainer.children, [left, right])
+    }
+
     func testNewWindowsDuringLockSupersedePendingReturnsFromTheOlderSnapshot() {
         let root = globalFocus.workspace.rootTilingContainer
         let first = TestWindow.new(id: 1, parent: root)

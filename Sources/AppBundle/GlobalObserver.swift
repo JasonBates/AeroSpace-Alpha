@@ -26,26 +26,38 @@ enum GlobalObserver {
         }
     }
 
-    @MainActor private static var screensSettledTask: Task<(), Never>? = nil
-
-    /// Neither the lid nor a monitor cable reaches AeroSpace otherwise: it noticed new screens only when some
-    /// unrelated event refreshed it, often mid-change, and the tiles kept the in-between sizes until the next click
-    private static func onScreensChanged(_ notification: Notification) {
-        let notifName = notification.name.rawValue
-        Task.startUnstructured { @MainActor in
-            if !TrayMenuModel.shared.isEnabled { return }
+    /// A display can finish reconnecting while locked. macOS can move the windows again on
+    /// unlock, even though the target tiles and the monitor geometry haven't changed.
+    @MainActor
+    static func observeScreenChanges(
+        workspace: NotificationCenter, application: NotificationCenter, distributed: NotificationCenter,
+        schedule: @escaping @MainActor (String, EarlyLayout) -> Void,
+    ) {
+        let unlock = Notification.Name("com.apple.screenIsUnlocked")
+        var settled: Task<Void, Never>?
+        let refresh: @MainActor @Sendable (Notification.Name) -> Void = { name in
+            guard TrayMenuModel.shared.isEnabled else { return }
             forgetAppliedWindowFrames()
-            scheduleCancellableCompleteRefreshSession(.globalObserver(notifName))
-            // macOS reports the change in steps (the menu bar and Dock follow the screen) and keeps moving windows
-            // meanwhile. Lay out once more after it has settled
-            screensSettledTask?.cancel()
-            screensSettledTask = Task.startUnstructured { @MainActor in
+            // On unlock, position known tiles before waiting for every app to return its windows.
+            schedule(name.rawValue, name == unlock ? .always : .none)
+            // The Dock, menu bar and windows can settle separately. Share one final pass
+            // across a burst of wake, display and unlock notifications.
+            settled?.cancel()
+            settled = Task.startUnstructured { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled || !TrayMenuModel.shared.isEnabled { return }
                 forgetAppliedWindowFrames()
-                scheduleCancellableCompleteRefreshSession(.globalObserver(notifName))
+                schedule(name.rawValue, .none)
             }
         }
+        @Sendable func onScreensChanged(_ notification: Notification) {
+            let name = notification.name
+            Task.startUnstructured { @MainActor in refresh(name) }
+        }
+        workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: onScreensChanged)
+        workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: onScreensChanged)
+        application.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: onScreensChanged)
+        distributed.addObserver(forName: unlock, object: nil, queue: .main, using: onScreensChanged)
     }
 
     private static func onHideApp(_ notification: Notification) {
@@ -100,14 +112,9 @@ enum GlobalObserver {
         nc.addObserver(forName: NSWorkspace.didUnhideApplicationNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
-        nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: onScreensChanged)
-        nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: onScreensChanged)
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main,
-            using: onScreensChanged,
-        )
+        observeScreenChanges(workspace: nc, application: .default, distributed: DistributedNotificationCenter.default()) { name, earlyLayout in
+            scheduleCancellableCompleteRefreshSession(.globalObserver(name), earlyLayout: earlyLayout)
+        }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { @MainActor _ in
             workspaceFocusHold = nil // A click is a request, not fallout of a close
