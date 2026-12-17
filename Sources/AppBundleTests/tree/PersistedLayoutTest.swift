@@ -190,10 +190,10 @@ final class PersistedLayoutTest: XCTestCase {
 
         // Nothing is written until the startup restore has run: the first refresh after a restart sees the
         // scattered windows, and must not replace the saved layout with them
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
         assertFalse(FileManager.default.fileExists(atPath: url.path))
         assertFalse(await restorePersistedLayoutAtStartup()) // Nothing to restore; saving starts
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
         assertTrue(FileManager.default.fileExists(atPath: url.path))
 
         // Restart: a new process with no state, the same windows detected again on another workspace
@@ -203,7 +203,7 @@ final class PersistedLayoutTest: XCTestCase {
         loadPersistedLayout(from: url)
         assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: w1)) // Skips on-window-detected
         assertTrue(w1.parent === restart.rootTilingContainer) // Not moved yet: the startup pass rebuilds the tree
-        savePersistedLayoutIfChanged(to: url) // Still not armed
+        saveAndWaitForLayout(at: url) // Still not armed
         let applied = try await applyPersistedLayout(
             JSONDecoder().decode(PersistedLayout.self, from: Data(contentsOf: url)), to: [w1, w2],
         )
@@ -235,13 +235,14 @@ final class PersistedLayoutTest: XCTestCase {
         let windows = (1 ... 40).map { window(UInt32($0), a.rootTilingContainer) }
         _ = await restorePersistedLayoutAtStartup()
 
-        // A mouse resize changes a weight on every refresh, so every refresh writes
+        // A mouse resize submits a changed layout on each refresh.
         let start = Date()
         for step in 1 ... 200 {
             windows[0].setWeight(.h, CGFloat(step))
             savePersistedLayoutIfChanged(to: dir.appending(path: "layout.json"))
         }
-        // Measured at 0.55 ms a write in a debug build. The bound is loose: it catches a write that got slow
+        assertTrue(flushPersistedLayout(until: .now() + .seconds(2)))
+        // Include the final write in the time bound.
         assertTrue(start.distance(to: .now) < 2)
     }
 

@@ -74,6 +74,9 @@ private struct AppServerTerminationHandler: TerminationHandler {
             let point = centeredWindowOrigin(size: windowSize, in: monitorVisibleRect)
             return window.platform.setAxFrameForTermination(point, windowSize, until: deadline)
         }
+        // Let saves overlap window restoration. Never extend the shutdown budget
+        // or capture the temporary frames used to bring windows back on screen.
+        _ = flushPersistedLayout(until: deadline)
         if isDebug {
             let semaphore = DispatchSemaphore(value: 0)
             // Use Task.detached to avoid inheriting @MainActor.

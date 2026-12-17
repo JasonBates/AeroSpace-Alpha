@@ -47,7 +47,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(frame).center.x, rect.center.x, accuracy: 0.01)
             XCTAssertEqual(window.singleWindowWidthAdjustment, 300)
             _ = await restorePersistedLayoutAtStartup()
-            savePersistedLayoutIfChanged(to: url)
+            saveAndWaitForLayout(at: url)
         }
     }
 
@@ -93,10 +93,10 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
             try invalid.write(to: url)
             loadPersistedLayout(from: url)
             assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: original))
-            savePersistedLayoutIfChanged(to: url)
+            saveAndWaitForLayout(at: url)
             XCTAssertEqual(try Data(contentsOf: url), invalid)
             assertFalse(await restorePersistedLayoutAtStartup())
-            savePersistedLayoutIfChanged(to: url)
+            saveAndWaitForLayout(at: url)
             XCTAssertEqual(try JSONDecoder().decode(PersistedLayout.self, from: Data(contentsOf: url)), saved)
         }
     }
@@ -153,7 +153,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         XCTAssertEqual(late.nodeWorkspace?.name, "home")
         XCTAssertEqual(late.singleWindowWidthAdjustment, 0)
         late.singleWindowWidthAdjustment = 110
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
         setUpWorkspacesForTests()
         loadPersistedLayout(from: url)
         _ = await restorePersistedLayoutAtStartup()
@@ -168,7 +168,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         let original = tile(1, on: Workspace.get(byName: "remote"), app: app)
         original.singleWindowWidthAdjustment = 300
         _ = await restorePersistedLayoutAtStartup()
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
 
         // AeroSpace restarts while the app keeps its first window on another macOS Space.
         // A newly opened window from that very same process is visible and triggers a save.
@@ -179,7 +179,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         visible.singleWindowWidthAdjustment = -50
         XCTAssertTrue(app.windows.contains { $0 === original })
         XCTAssertEqual(app.windows.count, 2)
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
 
         // Both windows now appear, under fresh logical IDs but with the original native identities.
         setUpWorkspacesForTests()
@@ -202,7 +202,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         let original = tile(1, on: Workspace.get(byName: "remote"))
         original.singleWindowWidthAdjustment = 300
         _ = await restorePersistedLayoutAtStartup()
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
         setUpWorkspacesForTests()
         loadPersistedLayout(from: url)
         _ = await restorePersistedLayoutAtStartup()
@@ -217,13 +217,13 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         original.bindAsFloatingWindow(to: home)
         original.singleWindowWidthAdjustment = -130
         _ = await restorePersistedLayoutAtStartup()
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
 
         setUpWorkspacesForTests()
         loadPersistedLayout(from: url)
         _ = await restorePersistedLayoutAtStartup()
         _ = tile(2, on: globalFocus.workspace)
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
         let saved = try JSONDecoder().decode(PersistedLayout.self, from: Data(contentsOf: url))
         XCTAssertEqual(saved.monitors.count, 1)
         XCTAssertEqual(saved.windowCount, 1)
@@ -248,7 +248,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
             let other = tile(2, on: globalFocus.workspace)
             for adjustment: CGFloat in [10, 20, 30] {
                 other.singleWindowWidthAdjustment = adjustment
-                savePersistedLayoutIfChanged(to: url)
+                saveAndWaitForLayout(at: url)
             }
             setUpWorkspacesForTests()
             loadPersistedLayout(from: url)
@@ -264,9 +264,9 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         let closed = tile(1, on: globalFocus.workspace)
         assertTrue(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: closed))
         _ = tile(2, on: globalFocus.workspace)
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
         closed.unbindFromParent()
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
 
         setUpWorkspacesForTests()
         loadPersistedLayout(from: url)
@@ -281,7 +281,7 @@ final class PersistedLayoutRecoveryTest: XCTestCase {
         let replacement = tile(1, on: globalFocus.workspace, app: TestApp(pid: 42))
         assertFalse(try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: replacement))
         replacement.singleWindowWidthAdjustment = 75
-        savePersistedLayoutIfChanged(to: url)
+        saveAndWaitForLayout(at: url)
 
         setUpWorkspacesForTests()
         loadPersistedLayout(from: url)

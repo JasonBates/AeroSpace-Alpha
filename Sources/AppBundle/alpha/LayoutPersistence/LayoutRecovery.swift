@@ -19,7 +19,6 @@ struct LayoutRecovery {
     private var phase: Phase
     private var unresolved: UnresolvedPlacements
     private var awaitingAnnouncement: Set<OpaqueWindowId> = []
-    private var lastSaved: PersistedLayout?
 
     init(_ layout: PersistedLayout? = nil) {
         phase = .detecting(layout)
@@ -54,18 +53,13 @@ struct LayoutRecovery {
         return awaitingAnnouncement
     }
 
-    /// A failed atomic write must not suppress the next attempt to save the same tree.
-    mutating func saveIfChanged(
-        _ capture: @autoclosure () -> PersistedLayout,
-        write: (PersistedLayout) throws -> Void,
-    ) rethrows {
-        guard case .ready = phase else { return }
+    /// Capture on the main actor, after restoration and only for a usable tree.
+    mutating func snapshotForSave(_ capture: @autoclosure () -> PersistedLayout) -> PersistedLayout? {
+        guard case .ready = phase else { return nil }
         var layout = capture()
-        guard layout.windowCount > 0 else { return }
+        guard layout.windowCount > 0 else { return nil }
         unresolved.carryForward(into: &layout)
-        guard layout != lastSaved else { return }
-        try write(layout)
-        lastSaved = layout
+        return layout
     }
 }
 

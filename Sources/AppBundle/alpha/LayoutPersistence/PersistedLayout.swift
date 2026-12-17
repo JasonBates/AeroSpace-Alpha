@@ -5,12 +5,12 @@
 /// would. The apps never restarted, so their windows are the very same windows, and the user expects them where
 /// they were.
 ///
-/// The tree is saved whenever a refresh leaves it changed (not at quit: a crash or a kill never gets there), and
+/// A completed refresh queues the latest changed tree for a background write. The last successful save is
 /// applied once at startup, between window detection and the first layout. A window is recognised by its macOS
 /// window id together with the process that owns it. macOS window ids are unique only within a login session, and
 /// a pid can be reused, so the process's launch time is part of the identity: a window of a restarted app or of
 /// an earlier login never matches.
-struct PersistedLayout: Codable, Equatable {
+struct PersistedLayout: Codable, Equatable, Sendable {
     static let currentVersion = 1
     var version: Int = PersistedLayout.currentVersion
     var monitors: [PersistedMonitor]
@@ -20,14 +20,14 @@ struct PersistedLayout: Codable, Equatable {
     var windowCount: Int { monitors.flatMap(\.workspaces).map(\.allWindowIds.count).reduce(0, +) }
 }
 
-struct PersistedMonitor: Codable, Equatable {
+struct PersistedMonitor: Codable, Equatable, Sendable {
     var topLeftX: Double
     var topLeftY: Double
     var visibleWorkspace: String
     var workspaces: [PersistedWorkspace]
 }
 
-struct PersistedWorkspace: Codable, Equatable {
+struct PersistedWorkspace: Codable, Equatable, Sendable {
     var name: String
     var root: PersistedContainer
     var floating: [PersistedWindow]
@@ -38,7 +38,7 @@ struct PersistedWorkspace: Codable, Equatable {
     var allWindowIds: [PersistedWindowIdentity] { root.allWindows.map(\.id) + floating.map(\.id) + parked.map(\.id) }
 }
 
-struct PersistedContainer: Codable, Equatable {
+struct PersistedContainer: Codable, Equatable, Sendable {
     var children: [PersistedNode]
     var layout: String
     var orientation: String
@@ -69,12 +69,12 @@ struct PersistedContainer: Codable, Equatable {
     }
 }
 
-enum PersistedNode: Codable, Equatable {
+enum PersistedNode: Codable, Equatable, Sendable {
     case container(PersistedContainer)
     case window(PersistedWindow)
 }
 
-struct PersistedWindow: Codable, Equatable {
+struct PersistedWindow: Codable, Equatable, Sendable {
     var id: PersistedWindowIdentity
     var weight: Double
     /// A delta from the configured width, independent of the tile weight. Absent in older version 1 files.
@@ -82,7 +82,7 @@ struct PersistedWindow: Codable, Equatable {
     var floatingFrame: SavedFloatingFrame?
 }
 
-struct PersistedParkedWindow: Codable, Equatable {
+struct PersistedParkedWindow: Codable, Equatable, Sendable {
     var id: PersistedWindowIdentity
     var wasFloating: Bool
     var floatingFrame: SavedFloatingFrame?
@@ -90,7 +90,7 @@ struct PersistedParkedWindow: Codable, Equatable {
 }
 
 // periphery:ignore - the fields are compared and encoded, never read one by one
-struct PersistedWindowIdentity: Codable, Hashable {
+struct PersistedWindowIdentity: Codable, Hashable, Sendable {
     var nativeWindowId: UInt32
     var pid: Int32
     var bundleId: String?
@@ -98,7 +98,7 @@ struct PersistedWindowIdentity: Codable, Hashable {
     var launchedAtMillis: Int64?
 }
 
-struct PendingPlacement: Codable, Equatable {
+struct PendingPlacement: Codable, Equatable, Sendable {
     let workspace: String
     let isFloating: Bool
     let singleWindowWidthAdjustment: Double

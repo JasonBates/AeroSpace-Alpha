@@ -1,7 +1,7 @@
 import AppKit
 
 /// Store offsets from the usable top left so changing a display's origin doesn't strand a window.
-struct SavedFloatingFrame: Codable, Equatable {
+struct SavedFloatingFrame: Codable, Equatable, Sendable {
     let x: CGFloat
     let y: CGFloat
     let width: CGFloat

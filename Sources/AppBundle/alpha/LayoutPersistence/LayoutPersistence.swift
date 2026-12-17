@@ -2,6 +2,7 @@ import AppKit
 import Common
 
 @MainActor private var recovery = LayoutRecovery()
+@MainActor private var writer = LayoutWriter()
 
 private var persistedLayoutUrl: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.orDie()
@@ -72,20 +73,16 @@ private var persistedLayoutUrl: URL {
 }
 
 @MainActor func savePersistedLayoutIfChanged(to url: URL) {
-    do {
-        try recovery.saveIfChanged(capturePersistedLayout()) { layout in
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            let data = try encoder.encode(layout)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-        }
-    } catch {
-        // Keep the previous good file and retry on a subsequent completed refresh.
-    }
+    guard let layout = recovery.snapshotForSave(capturePersistedLayout()) else { return }
+    writer.submit(layout, to: url)
+}
+
+@MainActor func flushPersistedLayout(until deadline: DispatchTime) -> Bool {
+    writer.flush(until: deadline)
 }
 
 @MainActor func resetPersistedLayoutStateForTests(pending layout: PersistedLayout? = nil) {
+    writer = LayoutWriter()
     recovery = LayoutRecovery(layout)
     if layout != nil { _ = recovery.beginRestore() }
 }
