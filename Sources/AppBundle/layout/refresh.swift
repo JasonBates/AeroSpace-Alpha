@@ -60,7 +60,7 @@ private func runHeavyCompleteRefreshSession(
             let observed = try await syncFocusFromMacOs(.cancellable, forActivation: activating)
 
             // Always reconcile and lay out after enumeration. Only the optional
-            // first pass can be redundant when macOS confirms our keyboard focus.
+            // first pass can be redundant for a tile already visible at activation.
             if shouldLayoutWorkspaces {
                 switch earlyLayout {
                     case .none: break
@@ -183,8 +183,11 @@ func canSkipActivationLayout(
     guard let observed, observed.wasVisible else { return false }
     if let handoff { return handoff.matches(pid: pid, observed: observed.window, mouseDown: mouseDown) }
     let target = observed.window
-    return !mouseDown && workspaceFocusHold == nil && target.app.pid == pid &&
-        globalFocus.windowOrNil === target && visibleTileWorkspace(target) != nil
+    guard !mouseDown, workspaceFocusHold == nil, target.app.pid == pid,
+          globalFocus.windowOrNil === target, let workspace = visibleTileWorkspace(target) else { return false }
+    // A newly focused tile may still be covered by its fullscreen sibling.
+    // Restore the sibling before waiting for other apps to report their windows.
+    return !workspace.rootTilingContainer.allLeafWindowsRecursive.contains(where: \.isFullscreen)
 }
 
 /// One short-lived hint for a cross-app handoff. Never retain the windows or
