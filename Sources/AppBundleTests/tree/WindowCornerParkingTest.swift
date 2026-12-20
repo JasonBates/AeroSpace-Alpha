@@ -106,11 +106,11 @@ final class WindowCornerParkingTest: XCTestCase {
         XCTAssertEqual(window.frameReasons, [.hide, .repark, .reveal])
     }
 
-    func testSwapDuringSizeReadOrWorkspaceSwitchDuringFrameReadDiscardsPendingHide() async throws {
+    func testSwapOrWorkspaceSwitchDuringFrameReadDiscardsPendingHide() async throws {
         let workspace = Workspace.get(byName: "hidden")
         let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer, rect: frame)
-        window.onGetAxSize = { window.invalidateNativeWindowGeometry() }
-        window.onGetAxRect = { XCTFail("Stale size must not trigger a second AX read") }
+        window.onGetAxSize = { XCTFail("The initial frame already contains the size") }
+        window.onGetAxRect = { window.invalidateNativeWindowGeometry() }
         try await parking.hide(window, in: .bottomLeftCorner, on: nil, appId: nil)
         XCTAssertFalse(parking.isHidden)
         window.onGetAxRect = { XCTAssertTrue(workspace.focusWorkspace()) }
@@ -118,6 +118,17 @@ final class WindowCornerParkingTest: XCTestCase {
         XCTAssertFalse(parking.isHidden)
         XCTAssertTrue(window.frameReasons.isEmpty)
         XCTAssertNil(window.lastFloatingSize)
+    }
+
+    func testLeftReparkReadsLiveWidthAndRejectsAStaleReply() async throws {
+        let workspace = Workspace.get(byName: "hidden")
+        let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer, rect: frame)
+        window.onGetAxSize = { XCTFail("First hide should use the frame") }
+        try await parking.hide(window, in: .bottomLeftCorner, on: nil, appId: nil)
+        window.onGetAxSize = { window.invalidateNativeWindowGeometry() }
+        try await parking.hide(window, in: .bottomLeftCorner, on: nil, appId: nil)
+        XCTAssertNil(window.onGetAxSize)
+        XCTAssertEqual(window.frameReasons, [.hide])
     }
 
     func testTiledWindowReappliesUnchangedFrameAfterParking() async throws {

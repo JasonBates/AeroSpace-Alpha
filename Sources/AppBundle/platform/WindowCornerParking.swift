@@ -15,12 +15,18 @@ final class WindowCornerParking {
             window.lifeStatus == .alive && window.nativeGeometryGeneration == generation &&
                 window.nodeWorkspace === workspace && workspace.nodeMonitorInfo != nil && !workspace.isVisible
         }
-        // Both reads can suspend across a workspace switch, a tab replacement or another hide.
-        let size = corner == .bottomLeftCorner ? try await window.getAxSize(.cancellable) : nil
         guard stillHidden() else { return }
         let alreadyParked = isHidden
-        if !alreadyParked {
+        let size: CGSize?
+        if alreadyParked {
+            size = corner == .bottomLeftCorner ? try await window.getAxSize(.cancellable) : nil
+            try checkCancellation(.cancellable)
+            guard stillHidden(), isHidden else { return }
+        } else {
+            // Upstream #2481. The first frame already includes the live width.
             guard let frame = try await window.getAxRect(.cancellable), stillHidden() else { return }
+            try checkCancellation(.cancellable)
+            size = frame.size
             if !isHidden {
                 let source = frame.center.monitorApproximation.rect
                 let offset = frame.topLeftCorner - source.topLeftCorner
