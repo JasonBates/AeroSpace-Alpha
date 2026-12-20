@@ -254,4 +254,51 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertTrue(floating.isFloating)
         XCTAssertFalse(tile.isFloating)
     }
+
+    func testTornBackgroundTabRequiresSameAppDragAndMatchingDestination() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(3))
+        let start = Point(x: 100, y: 100)
+        let end = Point(x: 2100, y: 100)
+        var tracker = WindowsChangedByPress()
+        XCTAssertNil(tracker.possibleBackgroundDrop([45]))
+        _ = tracker.observe(enumerated: [45], isMouseButtonDown: false, hadRecentClick: false)
+        XCTAssertEqual(tracker.possibleBackgroundDrop([45, 52]), 52)
+        XCTAssertNil(tracker.possibleBackgroundDrop([45, 52, 53]))
+        let now = ContinuousClock.now
+        var press = TabPress(pid: 101, start: start)
+        press.release(pid: 102, at: end, now: now)
+        XCTAssertNil(press.dropDisplay)
+        press.release(pid: 101, at: start, now: now)
+        XCTAssertNil(press.dropDisplay)
+        press.release(pid: 101, at: end, now: now)
+        XCTAssertTrue(press.isRecent(in: 101, now: now))
+        XCTAssertFalse(press.isRecent(in: 102, now: now))
+        XCTAssertFalse(press.isRecent(in: 101, now: now.advanced(by: .seconds(2))))
+        let placement = TabPlacement.dropped(try XCTUnwrap(press.dropDisplay))
+        XCTAssertNil(placement.target(at: start))
+        XCTAssertNil(placement.target(at: Point(x: 9000, y: 400)))
+        XCTAssertTrue(placement.target(at: end) === day.monitors[2].visibleWorkspace)
+        let home = globalFocus.workspace
+        let window = day.open(in: home.rootTilingContainer)
+        window.setAxFrame(end, nil)
+        let saved = tabPress
+        defer { tabPress = saved }
+        tabPress = press
+        window.onGetAxRect = { tabPress = TabPress(pid: 101, start: start) }
+        try await window.bindToMonitorWhereShown(placement)
+        XCTAssertTrue(window.nodeWorkspace === home)
+    }
+
+    func testNeverSwapIntoAParkedHiddenOrNewlyRegisteredSlot() {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(1))
+        let tile = day.open(in: globalFocus.workspace.rootTilingContainer)
+        let other = day.open(in: globalFocus.workspace.rootTilingContainer)
+        let hidden = day.open(in: Workspace.get(byName: "hidden").rootTilingContainer)
+        XCTAssertFalse(swapIntoShownTabSlot(shown: hidden, hidden: tile))
+        tile.isHiddenInCornerForTest = true
+        XCTAssertFalse(swapIntoShownTabSlot(shown: other, hidden: tile))
+        tile.isHiddenInCornerForTest = false
+        other.isAwaitingOnWindowDetected = true
+        XCTAssertFalse(swapIntoShownTabSlot(shown: other, hidden: tile))
+    }
 }

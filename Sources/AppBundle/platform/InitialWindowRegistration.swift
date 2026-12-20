@@ -10,6 +10,7 @@ struct InitialWindowRegistration {
     private let nativeIdBeforeReads: UInt32?
     private let launchToken: UUID?
     private let fallbackWorkspace: Workspace
+    private let possibleDropCenter: Point?
     private let reads: InitialWindowRegistrationReads
     let floatingSize: CGSize?
 
@@ -19,15 +20,10 @@ struct InitialWindowRegistration {
         let nativeIdBeforeReads = macApp.nativeWindowId(of: windowId)
         let platform = MacWindowOperations(app: macApp, windowId: windowId)
         let rect = try await platform.getAxRect(.cancellable)
-        let fallbackWorkspace: Workspace = if isStartup {
-            (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-        } else if launchToken == nil, let rect, macApp.shouldPlaceWhereShown(windowId),
-                  globalUnsortedMonitorInfos.contains(where: { $0.rect.contains(rect.center) }) {
-            // A window created by a press (a tab dragged out of its window) goes where it was dropped, not to the focus
-            rect.center.monitorApproximation.visibleWorkspace
-        } else {
-            globalFocus.workspace
-        }
+        let fallbackWorkspace = isStartup
+            ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
+            : globalFocus.workspace
+        self.possibleDropCenter = isStartup || launchToken != nil ? nil : rect?.center
         let windowLevel = try await macApp.getWindowLevel(windowId, .cancellable)
         guard case .res(let reads) = try await readForInitialWindowRegistration(
             hasLaunchRequest: launchToken != nil,
@@ -51,6 +47,8 @@ struct InitialWindowRegistration {
         guard isInitialWindowRegistrationCurrent(nativeIdBeforeReads: nativeIdBeforeReads, nativeIdAfterReads: macApp.nativeWindowId(of: windowId)) else {
             return nil
         }
+        // A newer gesture or a delayed AX response can invalidate the original drop.
+        let dropWorkspace = possibleDropCenter.flatMap { macApp.placementForTab(windowId)?.target(at: $0) }
         if let nativeIdBeforeReads { macApp.finishTabPlacement(nativeIdBeforeReads) }
         let snapshot = macApp.launchPlacementSnapshot
         let observation = launchWindowProcessIdentity(macApp.nsApp).map { identity in
@@ -69,7 +67,7 @@ struct InitialWindowRegistration {
         }
         return initialWindowBindingData(
             windowType: reads.windowType,
-            fallbackWorkspace: fallbackWorkspace,
+            fallbackWorkspace: dropWorkspace ?? fallbackWorkspace,
             placement: launchPlacement,
             bundleId: macApp.rawAppBundleId ?? "",
             token: launchToken,

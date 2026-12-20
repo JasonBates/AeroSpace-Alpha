@@ -344,7 +344,12 @@ final class MacApp: AbstractApp {
         let mouseDown = isLeftMouseButtonDown
         let allowPlacement = experimentalNativeTabs && !locked && !requireCompleteEnumeration &&
             launchPlacement.candidateToken(bundleId: rawAppBundleId ?? "") == nil
-        let recentClick = allowPlacement && hadRecentLeftClick(in: pid)
+        let recentClick = allowPlacement && tabPress?.isRecent(in: pid) == true
+        if placementPress != tabPress?.id || !allowPlacement {
+            placementPress = tabPress?.id
+            nativeIdsToPlaceWhereShown.removeAll()
+            windowsChangedByPress.forgetDrag()
+        }
         let snapshotResult = windowIdentity.reconcile(
             snapshot, after: prior,
             nativeTabs: experimentalNativeTabs, mouseDown: mouseDown, locked: locked, recentClick: recentClick,
@@ -353,7 +358,6 @@ final class MacApp: AbstractApp {
         launchPlacementSnapshot = snapshotResult
         if !allowPlacement {
             windowsChangedByPress = WindowsChangedByPress()
-            nativeIdsToPlaceWhereShown.removeAll()
         } else if let enumerated = snapshot.enumerated, snapshot.fingerprintPending.isEmpty, !snapshotResult.incomplete {
             try await placeWindowsChangedByPress(enumerated, mouseDown: snapshot.mouseDownDuringRead || mouseDown, recentClick: recentClick)
         }
@@ -362,22 +366,30 @@ final class MacApp: AbstractApp {
 
     private var windowsChangedByPress = WindowsChangedByPress()
     /// Windows a press made macOS show, show again or create (see WindowsChangedByPress), until handled
-    private var nativeIdsToPlaceWhereShown: Set<UInt32> = []
+    private var placementPress: ContinuousClock.Instant?
+    private var nativeIdsToPlaceWhereShown: [UInt32: TabPlacement] = [:]
 
     /// A new window that a press created, e.g. a tab dragged out of its window, goes where macOS shows it
-    @MainActor func shouldPlaceWhereShown(_ windowId: OpaqueWindowId) -> Bool {
-        nativeWindowId(of: windowId).map { nativeIdsToPlaceWhereShown.contains($0) } == true
+    @MainActor func placementForTab(_ windowId: OpaqueWindowId) -> TabPlacement? {
+        guard placementPress == tabPress?.id, tabPress?.isRecent(in: pid) == true,
+              let id = nativeWindowId(of: windowId) else { return nil }
+        return nativeIdsToPlaceWhereShown[id]
     }
 
     // Registration, launch placement and window rules take precedence over later rechecks.
     @MainActor func finishTabPlacement(_ nativeId: UInt32) {
-        nativeIdsToPlaceWhereShown.remove(nativeId)
+        nativeIdsToPlaceWhereShown.removeValue(forKey: nativeId)
     }
 
     /// Dragging a tab out of a window or into another one makes macOS move windows itself, possibly to another
     /// monitor. Put them where macOS shows them, or the next layout pulls them back. Runs after the native tab
     /// reconciliation, which may have given a shown tab the logical window of the tab it replaced
     @MainActor private func placeWindowsChangedByPress(_ enumerated: Set<UInt32>, mouseDown: Bool, recentClick: Bool) async throws {
+        if !mouseDown, recentClick, let id = windowsChangedByPress.possibleBackgroundDrop(enumerated),
+           let display = tabPress?.dropDisplay
+        {
+            nativeIdsToPlaceWhereShown[id] = .dropped(display)
+        }
         let changed = windowsChangedByPress.observe(
             enumerated: enumerated,
             isMouseButtonDown: mouseDown,
@@ -385,14 +397,19 @@ final class MacApp: AbstractApp {
         )
         // Kept until handled: the burst of events after a release cancels refreshes, and a new window (a torn-off
         // tab) is often registered by a later refresh than the one that saw it appear
-        nativeIdsToPlaceWhereShown.formUnion(changed)
         if mouseDown { return }
-        nativeIdsToPlaceWhereShown.formIntersection(enumerated)
-        for nativeId in nativeIdsToPlaceWhereShown {
-            // Not registered yet: InitialWindowRegistration places it (shouldPlaceWhereShown)
+        guard recentClick else {
+            nativeIdsToPlaceWhereShown.removeAll()
+            return
+        }
+        for id in changed { nativeIdsToPlaceWhereShown[id] = .shown }
+        nativeIdsToPlaceWhereShown = nativeIdsToPlaceWhereShown.filter { enumerated.contains($0.key) }
+        for (nativeId, placement) in nativeIdsToPlaceWhereShown {
+            guard placementPress == tabPress?.id, tabPress?.isRecent(in: pid) == true else { return }
+            // InitialWindowRegistration consumes the placement for a new window.
             guard let windowId = opaqueWindowId(of: nativeId), let window = MacWindow.allWindowsMap[windowId] else { continue }
-            try await window.bindToMonitorWhereShown()
-            nativeIdsToPlaceWhereShown.remove(nativeId)
+            try await window.bindToMonitorWhereShown(placement)
+            nativeIdsToPlaceWhereShown.removeValue(forKey: nativeId)
         }
     }
 

@@ -143,4 +143,20 @@ final class NativeWindowIdentityTest: XCTestCase {
         XCTAssertEqual(identity.nativeId(of: source), 100)
         XCTAssertTrue(cancelled.isEmpty)
     }
+
+    func testActualClosureAfterClickCannotSwapKnownDestination() throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        read([100: .alive, 200: .invisible])
+        let source = try XCTUnwrap(identity.logicalId(of: 100))
+        let destination = try XCTUnwrap(identity.logicalId(of: 200))
+        let root = globalFocus.workspace.rootTilingContainer
+        let side = day.monitors[1].visibleWorkspace.rootTilingContainer
+        let old = TestWindow.new(id: source, parent: root)
+        let next = TestWindow.new(id: destination, parent: side)
+        let result = read([200: .alive], writes: [source, destination], recentClick: true)
+        XCTAssertEqual(result.windows, [destination: .alive])
+        XCTAssertEqual(cancelled, [source])
+        XCTAssertTrue(old.parent === root)
+        XCTAssertTrue(next.parent === side)
+    }
 }

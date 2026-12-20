@@ -221,6 +221,16 @@ struct WindowsChangedByPress {
     private var listedBeforePress: Set<UInt32> = []
     private var unlistedDuringPress: Set<UInt32> = []
 
+    /// Tearing off a background tab can add just one ID. Require a same-app
+    /// cross-display gesture and confirm the frame on that display before placement.
+    func possibleBackgroundDrop(_ enumerated: Set<UInt32>) -> UInt32? {
+        guard !listedBeforePress.isEmpty, listedBeforePress.isSubset(of: enumerated),
+              unlistedDuringPress.isEmpty else { return nil }
+        return enumerated.subtracting(listedBeforePress).singleOrNil()
+    }
+
+    mutating func forgetDrag() { unlistedDuringPress.removeAll() }
+
     /// Consider only a tab that went missing during a drag or a replacement
     /// that appeared while another disappeared. A lone open or close is ambiguous.
     mutating func observe(enumerated: Set<UInt32>, isMouseButtonDown: Bool, hadRecentClick: Bool) -> Set<UInt32> {
