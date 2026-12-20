@@ -7,7 +7,7 @@ import Common
 /// made another app frontmost meanwhile, a later session has usually adopted that app's window already, and this
 /// stale answer would pull focus back to the app the user just left: the focus border flicks back to it, and stays
 /// there if no later session corrects it. So the answer is dropped when the frontmost app changed during the read.
-@MainActor func syncFocusFromMacOs(_ cm: CancellationMode) async throws -> Window? {
+@MainActor func syncFocusFromMacOs(_ cm: CancellationMode, forActivation: Bool = false) async throws -> (window: Window, wasVisible: Bool)? {
     let frontmostPidBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let reading = try await getNativeFocusedWindow(cm)
     let frontmostPidAfter = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -16,8 +16,10 @@ import Common
     // window look like a focus change, and that would be adopted (AX timeout series, upstream 2a0035f5)
     guard case .res(let nativeFocused) = reading else { return nil }
     if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, cm) }
+    // Updating focus can itself make a previously hidden workspace visible.
+    let wasVisible = forActivation && nativeFocused?.nodeWorkspace?.isVisible == true
     updateFocusCache(nativeFocused)
-    return nativeFocused
+    return nativeFocused.map { ($0, wasVisible) }
 }
 
 func isNativeFocusReadingStale(frontmostPidBefore: pid_t?, frontmostPidAfter: pid_t?) -> Bool {

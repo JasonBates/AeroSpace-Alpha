@@ -56,7 +56,8 @@ private func runHeavyCompleteRefreshSession(
     refreshRetries.sessionStarted()
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
-            let observed = try await syncFocusFromMacOs(.cancellable)
+            let activating = if case .activation = earlyLayout { true } else { false }
+            let observed = try await syncFocusFromMacOs(.cancellable, forActivation: activating)
 
             // Always reconcile and lay out after enumeration. Only the optional
             // first pass can be redundant when macOS confirms our keyboard focus.
@@ -67,7 +68,7 @@ private func runHeavyCompleteRefreshSession(
                     case .activation(let pid):
                         let handoff = pendingTileActivation
                         pendingTileActivation = nil
-                        if handoff?.matches(pid: pid, observed: observed, mouseDown: isLeftMouseButtonDown) != true {
+                        if !canSkipActivationLayout(pid: pid, observed: observed, handoff: handoff, mouseDown: isLeftMouseButtonDown) {
                             try await layoutWorkspaces()
                         }
                 }
@@ -171,6 +172,19 @@ private func performLightSession<T>(
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
     }
+}
+
+// Upstream #2484, restricted to settled tiles. An invalid keyboard hint
+// must still force the normal two passes, as must an ignored focus change.
+@MainActor
+func canSkipActivationLayout(
+    pid: pid_t?, observed: (window: Window, wasVisible: Bool)?, handoff: TileActivation?, mouseDown: Bool,
+) -> Bool {
+    guard let observed, observed.wasVisible else { return false }
+    if let handoff { return handoff.matches(pid: pid, observed: observed.window, mouseDown: mouseDown) }
+    let target = observed.window
+    return !mouseDown && workspaceFocusHold == nil && target.app.pid == pid &&
+        globalFocus.windowOrNil === target && visibleTileWorkspace(target) != nil
 }
 
 /// One short-lived hint for a cross-app handoff. Never retain the windows or
