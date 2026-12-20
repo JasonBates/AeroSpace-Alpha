@@ -35,6 +35,29 @@ struct WorkspaceParking {
         HideCornerCovers.shared.hideAll()
     }
 
+    // Upstream #2482. Only overlap reads across applications. A single app
+    // has one AX worker, and re-parking on the right never waits for a read.
+    @MainActor
+    static func park(
+        _ windows: [Window], in workspace: Workspace, corner: OptimalHideCorner,
+        hide: @escaping @MainActor @Sendable (Window) async throws -> Void,
+    ) async throws {
+        @MainActor func hideIfCurrent(_ window: Window) async throws {
+            try checkCancellation(.cancellable)
+            guard !workspace.isVisible, workspace.nodeMonitorInfo != nil, window.nodeWorkspace === workspace else { return }
+            try await hide(window)
+        }
+        var firstPid: Int32?
+        for window in windows where corner == .bottomLeftCorner || !window.isHiddenInCorner {
+            if let firstPid, firstPid != window.app.pid {
+                _ = try await windows.mapConcurrentlyOnMain(.cancellable) { try await hideIfCurrent($0) }
+                return
+            }
+            firstPid = window.app.pid
+        }
+        for window in windows { try await hideIfCurrent(window) }
+    }
+
     @MainActor
     func hideInactiveWorkspaces() async throws {
         var covers: [HideCornerCoverSpot: Rect] = [:]
@@ -42,10 +65,9 @@ struct WorkspaceParking {
             guard let source = workspace.nodeMonitorInfo else { continue }
             let spot = destination(for: source)
             let windows = workspace.allInhabitedLeafWindowsRecursive
-            for case let window as MacWindow in windows {
-                // A previous hide may have suspended across a display or workspace change.
-                guard !workspace.isVisible, workspace.nodeMonitorInfo != nil, window.nodeWorkspace === workspace else { continue }
-                try await window.hideInCorner(spot?.corner ?? .bottomRightCorner, on: spot?.monitor)
+            let corner = spot?.corner ?? .bottomRightCorner
+            try await Self.park(windows, in: workspace, corner: corner) { window in
+                try await (window as? MacWindow)?.hideInCorner(corner, on: spot?.monitor)
             }
             guard workspace.nodeMonitorInfo != nil, !workspace.isVisible,
                   config.hiddenWindowsOcclusionCover, !windows.isEmpty else { continue }
