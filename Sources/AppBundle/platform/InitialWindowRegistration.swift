@@ -21,7 +21,8 @@ struct InitialWindowRegistration {
         let rect = try await platform.getAxRect(.cancellable)
         let fallbackWorkspace: Workspace = if isStartup {
             (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-        } else if let rect, macApp.shouldPlaceWhereShown(windowId) {
+        } else if launchToken == nil, let rect, macApp.shouldPlaceWhereShown(windowId),
+                  globalUnsortedMonitorInfos.contains(where: { $0.rect.contains(rect.center) }) {
             // A window created by a press (a tab dragged out of its window) goes where it was dropped, not to the focus
             rect.center.monitorApproximation.visibleWorkspace
         } else {
@@ -50,6 +51,7 @@ struct InitialWindowRegistration {
         guard isInitialWindowRegistrationCurrent(nativeIdBeforeReads: nativeIdBeforeReads, nativeIdAfterReads: macApp.nativeWindowId(of: windowId)) else {
             return nil
         }
+        if let nativeIdBeforeReads { macApp.finishTabPlacement(nativeIdBeforeReads) }
         let snapshot = macApp.launchPlacementSnapshot
         let observation = launchWindowProcessIdentity(macApp.nsApp).map { identity in
             LaunchWindowObservation(

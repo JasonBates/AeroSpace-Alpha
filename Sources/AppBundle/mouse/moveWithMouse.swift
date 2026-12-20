@@ -81,9 +81,15 @@ extension Window {
     @MainActor
     func bindToMonitorWhereShown() async throws {
         guard let parent, parent is TilingContainer || parent is FloatingWindowsContainer, let workspace = nodeWorkspace else { return }
+        guard workspace.isVisible, !isHiddenInCorner, !isAwaitingOnWindowDetected, !isFullscreen else { return }
         let generation = nativeGeometryGeneration
+        let revision = frameWriteRevision
+        let gesture = lastLeftMouseEvent?.time
         guard let center = try await getCenter(.cancellable) else { return }
-        guard nativeGeometryGeneration == generation, self.parent === parent, nodeWorkspace === workspace else { return }
+        try checkCancellation(.cancellable)
+        guard nativeGeometryGeneration == generation, revision == frameWriteRevision, self.parent === parent,
+              nodeWorkspace === workspace, workspace.isVisible, !isHiddenInCorner,
+              gesture == lastLeftMouseEvent?.time else { return }
         // Windows of hidden workspaces are parked in a corner, with their centre off every screen
         guard globalUnsortedMonitorInfos.contains(where: { $0.rect.contains(center) }) else { return }
         let targetWorkspace = center.monitorApproximation.visibleWorkspace

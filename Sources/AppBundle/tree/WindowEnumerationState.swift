@@ -180,9 +180,14 @@ func canRemapNativeTabWindow(source: Window?, destination: Window?) -> Bool {
 @MainActor
 @discardableResult
 func swapIntoShownTabSlot(shown: Window, hidden: Window) -> Bool {
-    guard shown !== hidden,
+    guard shown !== hidden, shown.app === hidden.app,
           canRemapNativeTabWindow(source: shown, destination: nil),
-          canRemapNativeTabWindow(source: hidden, destination: nil) else { return false }
+          canRemapNativeTabWindow(source: hidden, destination: nil),
+          shown.isFloating == hidden.isFloating,
+          shown.nodeWorkspace?.isVisible == true, hidden.nodeWorkspace?.isVisible == true,
+          !shown.isHiddenInCorner, !hidden.isHiddenInCorner,
+          !shown.isAwaitingOnWindowDetected, !hidden.isAwaitingOnWindowDetected,
+          !shown.isFullscreen, !hidden.isFullscreen else { return false }
     swapWindows(mruDominant: shown, hidden)
     return true
 }
@@ -216,9 +221,8 @@ struct WindowsChangedByPress {
     private var listedBeforePress: Set<UInt32> = []
     private var unlistedDuringPress: Set<UInt32> = []
 
-    /// Returns the windows to place where shown: every window listed now, when the list changed with the button
-    /// up during or just after a click (an app can take a moment to merge its windows), or a window stopped being
-    /// listed during the press (a dragged tab)
+    /// Consider only a tab that went missing during a drag or a replacement
+    /// that appeared while another disappeared. A lone open or close is ambiguous.
     mutating func observe(enumerated: Set<UInt32>, isMouseButtonDown: Bool, hadRecentClick: Bool) -> Set<UInt32> {
         if isMouseButtonDown {
             unlistedDuringPress.formUnion(listedBeforePress.subtracting(enumerated))
@@ -228,8 +232,9 @@ struct WindowsChangedByPress {
             listedBeforePress = enumerated
             unlistedDuringPress = []
         }
-        let draggedTab = !unlistedDuringPress.isEmpty
-        return draggedTab || (hadRecentClick && enumerated != listedBeforePress) ? enumerated : []
+        let dragged = unlistedDuringPress.intersection(enumerated)
+        guard !unlistedDuringPress.isEmpty || (hadRecentClick && !listedBeforePress.isSubset(of: enumerated)) else { return [] }
+        return dragged.union(enumerated.subtracting(listedBeforePress))
     }
 }
 

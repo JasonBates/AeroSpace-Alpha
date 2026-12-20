@@ -128,6 +128,9 @@ final class NativeTabWindowReplacementTest: XCTestCase {
     /// Three Finder windows merged into one: each tab kept its own tile. Showing another tab must not move the
     /// group to that tab's tile and reorder the other windows around it
     func testShownMergedTabTakesTheHiddenTabsSlot() {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        XCTAssertTrue(day.monitors[0].setVisibleWorkspace(Workspace.get(byName: name)))
+        XCTAssertTrue(day.monitors[1].setVisibleWorkspace(Workspace.get(byName: "elsewhere")))
         let root = Workspace.get(byName: name).rootTilingContainer
         let hidden = TestWindow.new(id: 1, parent: root)
         let other = TestWindow.new(id: 2, parent: root)
@@ -198,5 +201,57 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertNil(workspaceFocusHold)
         XCTAssertTrue(collectWindowMovedEvents().isEmpty)
         assertEquals(window.nativeGeometryGeneration, 1)
+    }
+
+    func testStandaloneOpenOrCloseAfterClickDoesNotMoveEveryWindowOfTheApp() {
+        var tracker = WindowsChangedByPress()
+        XCTAssertTrue(tracker.observe(enumerated: [1, 2], isMouseButtonDown: false, hadRecentClick: true).isEmpty)
+        XCTAssertTrue(tracker.observe(enumerated: [1, 2, 3], isMouseButtonDown: false, hadRecentClick: true).isEmpty)
+        XCTAssertTrue(tracker.observe(enumerated: [1, 2], isMouseButtonDown: false, hadRecentClick: true).isEmpty)
+        XCTAssertEqual(tracker.observe(enumerated: [1, 4], isMouseButtonDown: false, hadRecentClick: true), [4])
+    }
+
+    func testDraggedTabChangesMonitorAndPreservesTheOtherTiles() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(3))
+        let home = globalFocus.workspace
+        let side = day.monitors[2].visibleWorkspace
+        let other = day.open(in: side.rootTilingContainer)
+        let tab = day.open(in: home.rootTilingContainer)
+        XCTAssertTrue(tab.focusWindow())
+        tab.setAxFrame(Point(x: 2100, y: 80), CGSize(width: 400, height: 300))
+        try await tab.bindToMonitorWhereShown()
+        XCTAssertTrue(tab.nodeWorkspace === side)
+        XCTAssertTrue(globalFocus.windowOrNil === tab)
+        XCTAssertEqual(side.rootTilingContainer.children, [other, tab])
+    }
+
+    func testDropIgnoresParkedAndSupersededFrames() async throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        let home = globalFocus.workspace
+        let tab = day.open(in: home.floatingWindowsContainer)
+        let point = Point(x: 2100, y: 80)
+        tab.setAxFrame(point, CGSize(width: 400, height: 300))
+        tab.isHiddenInCornerForTest = true
+        try await tab.bindToMonitorWhereShown()
+        XCTAssertTrue(tab.nodeWorkspace === home)
+        tab.isHiddenInCornerForTest = false
+        tab.onGetAxRect = { tab.setAxFrame(.zero, nil) }
+        try await tab.bindToMonitorWhereShown()
+        XCTAssertTrue(tab.nodeWorkspace === home)
+        tab.setAxFrame(point, nil)
+        tab.onGetAxRect = { tab.invalidateNativeWindowGeometry() }
+        try await tab.bindToMonitorWhereShown()
+        XCTAssertTrue(tab.nodeWorkspace === home)
+        try await tab.bindToMonitorWhereShown()
+        XCTAssertTrue(tab.parent === day.monitors[1].visibleWorkspace.floatingWindowsContainer)
+    }
+
+    func testMixedFloatingAndTiledTabsDoNotSwapLayoutTypes() {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        let tile = day.open(in: globalFocus.workspace.rootTilingContainer)
+        let floating = day.open(in: day.monitors[1].visibleWorkspace.floatingWindowsContainer)
+        XCTAssertFalse(swapIntoShownTabSlot(shown: tile, hidden: floating))
+        XCTAssertTrue(floating.isFloating)
+        XCTAssertFalse(tile.isFloating)
     }
 }

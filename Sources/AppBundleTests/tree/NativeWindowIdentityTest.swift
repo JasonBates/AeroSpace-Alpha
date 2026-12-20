@@ -101,6 +101,8 @@ final class NativeWindowIdentityTest: XCTestCase {
     /// A tab merged in from a window on another workspace (Window > Merge All Windows) kept its logical window.
     /// Clicking it shows it in place of the hidden tab: it takes that tab's slot, so the group does not move
     func testClickedMergedTabTakesTheHiddenTabsSlotButKeepsItsIdentity() throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        XCTAssertTrue(day.monitors[1].setVisibleWorkspace(Workspace.get(byName: "other")))
         read([100: .alive, 200: .invisible])
         let source = try XCTUnwrap(identity.logicalId(of: 100))
         let destination = try XCTUnwrap(identity.logicalId(of: 200))

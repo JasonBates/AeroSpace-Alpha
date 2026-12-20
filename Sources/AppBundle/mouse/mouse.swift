@@ -3,9 +3,13 @@ import Common
 
 @MainActor var currentlyManipulatedWithMouseWindowId: OpaqueWindowId? = nil
 var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
-/// When the left button was last pressed or released. See WindowsChangedByPress
-@MainActor var lastLeftMouseEventDate: Date = .distantPast
-@MainActor var hadRecentLeftClick: Bool { Date().timeIntervalSince(lastLeftMouseEventDate) < 2 }
+
+/// A click in another application must not authorize a tab slot swap.
+@MainActor var lastLeftMouseEvent: (pid: pid_t?, time: ContinuousClock.Instant)?
+@MainActor func hadRecentLeftClick(in pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
+    guard let lastLeftMouseEvent, lastLeftMouseEvent.pid == pid else { return false }
+    return now < lastLeftMouseEvent.time.advanced(by: .seconds(2))
+}
 
 /// An AX event can outlive the gesture, its native tab, or the workspace it belonged to.
 @MainActor

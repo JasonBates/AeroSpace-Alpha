@@ -342,14 +342,20 @@ final class MacApp: AbstractApp {
         windowsCount = snapshot.statuses.count
         for id in snapshot.fingerprintPending { scheduleEnumerationRetry(.nativeWindow(pid, id)) }
         let mouseDown = isLeftMouseButtonDown
+        let allowPlacement = experimentalNativeTabs && !locked && !requireCompleteEnumeration &&
+            launchPlacement.candidateToken(bundleId: rawAppBundleId ?? "") == nil
+        let recentClick = allowPlacement && hadRecentLeftClick(in: pid)
         let snapshotResult = windowIdentity.reconcile(
             snapshot, after: prior,
-            nativeTabs: experimentalNativeTabs, mouseDown: mouseDown, locked: locked, recentClick: hadRecentLeftClick,
+            nativeTabs: experimentalNativeTabs, mouseDown: mouseDown, locked: locked, recentClick: recentClick,
             pendingWrites: setFrameJobs.keys, cancelFrameWrite: cancelFrameWrite,
         )
         launchPlacementSnapshot = snapshotResult
-        if experimentalNativeTabs, !locked, !requireCompleteEnumeration, let enumerated = snapshot.enumerated {
-            try await placeWindowsChangedByPress(enumerated, mouseDown: snapshot.mouseDownDuringRead || mouseDown)
+        if !allowPlacement {
+            windowsChangedByPress = WindowsChangedByPress()
+            nativeIdsToPlaceWhereShown.removeAll()
+        } else if let enumerated = snapshot.enumerated, snapshot.fingerprintPending.isEmpty, !snapshotResult.incomplete {
+            try await placeWindowsChangedByPress(enumerated, mouseDown: snapshot.mouseDownDuringRead || mouseDown, recentClick: recentClick)
         }
         return snapshotResult
     }
@@ -363,20 +369,25 @@ final class MacApp: AbstractApp {
         nativeWindowId(of: windowId).map { nativeIdsToPlaceWhereShown.contains($0) } == true
     }
 
+    // Registration, launch placement and window rules take precedence over later rechecks.
+    @MainActor func finishTabPlacement(_ nativeId: UInt32) {
+        nativeIdsToPlaceWhereShown.remove(nativeId)
+    }
+
     /// Dragging a tab out of a window or into another one makes macOS move windows itself, possibly to another
     /// monitor. Put them where macOS shows them, or the next layout pulls them back. Runs after the native tab
     /// reconciliation, which may have given a shown tab the logical window of the tab it replaced
-    @MainActor private func placeWindowsChangedByPress(_ enumerated: Set<UInt32>, mouseDown: Bool) async throws {
+    @MainActor private func placeWindowsChangedByPress(_ enumerated: Set<UInt32>, mouseDown: Bool, recentClick: Bool) async throws {
         let changed = windowsChangedByPress.observe(
             enumerated: enumerated,
             isMouseButtonDown: mouseDown,
-            hadRecentClick: hadRecentLeftClick,
+            hadRecentClick: recentClick,
         )
         // Kept until handled: the burst of events after a release cancels refreshes, and a new window (a torn-off
         // tab) is often registered by a later refresh than the one that saw it appear
         nativeIdsToPlaceWhereShown.formUnion(changed)
-        nativeIdsToPlaceWhereShown.formIntersection(enumerated)
         if mouseDown { return }
+        nativeIdsToPlaceWhereShown.formIntersection(enumerated)
         for nativeId in nativeIdsToPlaceWhereShown {
             // Not registered yet: InitialWindowRegistration places it (shouldPlaceWhereShown)
             guard let windowId = opaqueWindowId(of: nativeId), let window = MacWindow.allWindowsMap[windowId] else { continue }

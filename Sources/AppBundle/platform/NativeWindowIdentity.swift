@@ -87,7 +87,7 @@ final class NativeWindowIdentity {
             if let source, let destination { shownKnownTab = (destination, source) }
             return canRemapNativeTabWindow(source: source, destination: destination)
         }
-        if candidate == nil, recentClick, let shownKnownTab,
+        if candidate == nil, enumeration.pendingFocus == nil, recentClick, let shownKnownTab,
            canConcludeNativeTabSwap(incomplete: snapshot.read != .complete, hasFingerprintPendingWindows: !snapshot.fingerprintPending.isEmpty)
         {
             swapIntoShownTabSlot(shown: shownKnownTab.shown, hidden: shownKnownTab.hidden)
