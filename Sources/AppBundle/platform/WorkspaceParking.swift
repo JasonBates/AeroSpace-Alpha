@@ -50,7 +50,11 @@ struct WorkspaceParking {
         var firstPid: Int32?
         for window in windows where corner == .bottomLeftCorner || !window.isHiddenInCorner {
             if let firstPid, firstPid != window.app.pid {
-                _ = try await windows.mapConcurrentlyOnMain(.cancellable) { try await hideIfCurrent($0) }
+                // Preserve submission order for windows sharing an AX worker.
+                let batches = windows.grouped(by: { $0.app.pid })
+                _ = try await batches.values.mapConcurrentlyOnMain(.cancellable) { batch in
+                    for item in batch { try await hideIfCurrent(item) }
+                }
                 return
             }
             firstPid = window.app.pid

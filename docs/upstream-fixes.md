@@ -6,6 +6,9 @@ Selected upstream pull requests included, adapted where noted. Credit belongs to
 |---|---|
 | [#2179](https://github.com/nikitabobko/AeroSpace/pull/2179) and [#2399](https://github.com/nikitabobko/AeroSpace/pull/2399) | Target the requested window across monitors. Alpha 2.4 extends the existing guarded call to multi-window apps with separate Spaces turned off. It omits the extra 40 ms handoff in #2399. |
 | [#2389](https://github.com/nikitabobko/AeroSpace/pull/2389) | Restore keyboard focus if closing a window sent focus to the same app on another workspace. |
+| [#2481](https://github.com/nikitabobko/AeroSpace/pull/2481) | Reuse the width from the initial window frame when hiding a window in the bottom-left corner. Read the current width on later moves. |
+| [#2482](https://github.com/nikitabobko/AeroSpace/pull/2482) | Overlap window reads when hiding a workspace only if several apps need to respond. Preserve the order within each app and recheck workspace ownership before moving a window. |
+| [#2484](https://github.com/nikitabobko/AeroSpace/pull/2484) | Skip the early layout when activating an already visible, settled tile. Keep it when a workspace has just become visible, focus is uncertain or a fullscreen tile needs to move. |
 | [#2464](https://github.com/nikitabobko/AeroSpace/pull/2464) | Skip macOS popups such as desktop widgets when restoring windows on quit. |
 | [#2174](https://github.com/nikitabobko/AeroSpace/pull/2174) | A window returns to its place in the layout after macOS native full screen. |
 | [#2201](https://github.com/nikitabobko/AeroSpace/pull/2201) | Focus is restored after a transient dialog closes. |
