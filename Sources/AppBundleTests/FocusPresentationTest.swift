@@ -210,6 +210,47 @@ final class FocusPresentationTest: XCTestCase {
         XCTAssertEqual(window.setAxFrameCallCountForTest, 0)
     }
 
+    func testRepeatedFocusLayoutsWriteOnceAndRepairExternalMoves() async throws {
+        for floating in [false, true] {
+            setUpWorkspacesForTests()
+            let workspace = globalFocus.workspace
+            let original = Rect(topLeftX: 70, topLeftY: 100, width: 520, height: 450)
+            let parent: NonLeafTreeNodeObject = floating ? workspace.floatingWindowsContainer : workspace.rootTilingContainer
+            let window = TestWindow.new(id: 1, parent: parent, rect: original)
+            XCTAssertTrue(window.focusWindow())
+            let mode = FocusMode.shared
+            let started = await mode.start(window: window, workspace: workspace)
+            XCTAssertTrue(started)
+            defer { mode.stop() }
+            let target = try XCTUnwrap(mode.frame(for: window, in: workspace))
+            for _ in 0 ..< 10 { try await workspace.layoutWorkspace() }
+            XCTAssertEqual(window.setAxFrameCallCountForTest, 1)
+            window.setAxFrame(original.topLeftCorner, nil)
+            for _ in 0 ..< 10 { try await workspace.layoutWorkspace() }
+            let actual = try await window.getAxRect(.nonCancellable)
+            XCTAssertEqual(actual, target)
+            XCTAssertEqual(window.frameReasons, [.focusMode, .direct, .focusMode])
+        }
+    }
+
+    func testFocusPreflightRequiresLiveMatchingBoundsAndAllowsSubpointRounding() {
+        let target = Rect(topLeftX: 20.5, topLeftY: 50.2, width: 920.6, height: 740.1)
+        func check(_ observed: Rect?) -> WindowOperationOutcome? {
+            backgroundFramePreflight(reason: .focusMode, target: target.topLeftCorner, size: target.size, readOnly: false, observed: observed) {
+                XCTFail("Focus Mode should not add an AX position read")
+                return .timeout
+            }
+        }
+        XCTAssertNil(check(nil))
+        XCTAssertEqual(check(Rect(topLeftX: 21, topLeftY: 50, width: 921, height: 740)), .skipped)
+        var resized = target
+        resized.height -= 1
+        XCTAssertNil(check(resized))
+        var moved = target
+        moved.topLeftY += 1
+        XCTAssertNil(check(moved))
+    }
+
     func testInsideClickKeepsFocusAndOutsideRestoresFloatingFrameExactlyOnce() async throws {
         let workspace = globalFocus.workspace
         let frame = Rect(topLeftX: 70, topLeftY: 100, width: 520, height: 450)
@@ -219,10 +260,13 @@ final class FocusPresentationTest: XCTestCase {
         let started = await mode.start(window: window, workspace: workspace)
         XCTAssertTrue(started)
         let override = try XCTUnwrap(mode.frame(for: window, in: workspace))
+        try await workspace.layoutWorkspace()
+        let focused = try await window.getAxRect(.nonCancellable)
+        XCTAssertEqual(focused, override)
         XCTAssertFalse(mode.stopIfClickedOutside(at: override.center))
         XCTAssertTrue(mode.stopIfClickedOutside(at: override.bottomRightCorner))
         XCTAssertFalse(mode.stopIfClickedOutside(at: override.bottomRightCorner))
-        XCTAssertEqual(window.frameReasons, [.focusMode])
+        XCTAssertEqual(window.frameReasons, [.focusMode, .focusMode])
         let restored = try await window.getAxRect(.nonCancellable)
         XCTAssertEqual(restored, frame)
     }

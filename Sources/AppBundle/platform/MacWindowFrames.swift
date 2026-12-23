@@ -42,7 +42,7 @@ extension MacWindowOperations {
         }
         // Resolve the same native identity as submitWindowWrite before crossing
         // to the app worker. Always enqueue so this supersedes older frame jobs.
-        let owner = reason == .repark || reason == .fullscreen
+        let owner = reason.needsFramePreflight
             ? app.nativeWindowId(of: windowId).map { WindowServerWindow(id: $0, pid: app.pid) }
             : nil
         app.submitWindowWrite(windowId, .frameOrState, trace: trace, onMissing: reject) { [windowId] window, axApp, job in
@@ -99,6 +99,10 @@ extension MacWindowOperations {
     }
 }
 
+extension WindowFrameReason {
+    var needsFramePreflight: Bool { self == .repark || self == .fullscreen || self == .focusMode }
+}
+
 /// A nil result proceeds with the write. Check the current frame on every
 /// refresh so a rejected request or an external move can be corrected.
 func backgroundFramePreflight(
@@ -106,6 +110,12 @@ func backgroundFramePreflight(
     observed: Rect?, readPosition: () -> ResOrTimeout<Point?>,
 ) -> WindowOperationOutcome? {
     if readOnly { return .readOnly }
+    if reason == .focusMode, let observed, let size {
+        // Percentage-based Focus Mode bounds can land between screen points.
+        guard abs(observed.topLeftX - target.x) < 1, abs(observed.topLeftY - target.y) < 1,
+              abs(observed.width - size.width) < 1, abs(observed.height - size.height) < 1 else { return nil }
+        return .skipped
+    }
     if reason == .fullscreen, let size {
         return observed?.topLeftCorner == target && observed?.size == size ? .skipped : nil
     }

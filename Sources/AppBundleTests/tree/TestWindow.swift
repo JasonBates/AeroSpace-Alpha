@@ -68,6 +68,13 @@ final class TestWindow: Window, CustomStringConvertible {
     var delayFrameRejection = false
 
     override func writeAxFrame(_ topLeft: Point?, _ size: CGSize?, reason: WindowFrameReason, onRejected: FrameRejection?) {
+        // Model the worker's live preflight before counting actual geometry writes.
+        if reason.needsFramePreflight, let topLeft {
+            let outcome = backgroundFramePreflight(reason: reason, target: topLeft, size: size, readOnly: false, observed: _rect) {
+                .res(_rect?.topLeftCorner)
+            }
+            if outcome == .skipped { return }
+        }
         frameReasons.append(reason)
         let callback = onSetAxFrame
         onSetAxFrame = nil

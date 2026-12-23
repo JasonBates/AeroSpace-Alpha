@@ -100,37 +100,71 @@ open class Window: TreeNode, Hashable {
     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
     @MainActor private(set) var frameWriteRevision = 0
-    @MainActor private var retryTiledFrame = false
+    private enum TileRetry {
+        case immediate, afterResponse
+        case awaitingResponse(until: ContinuousClock.Instant)
+        case cooldown(until: ContinuousClock.Instant)
+    }
+    @MainActor private var tileRetry: TileRetry?
 
     @MainActor
-    final func applyTiledFrame(_ frame: Rect) {
-        let changed = lastAppliedLayoutPhysicalRect != frame
-        guard changed || retryTiledFrame else { return }
-        lastAppliedLayoutPhysicalRect = frame
-        // Only the first attempt gets a rejection handler. A stubborn app's resize
-        // notifications cannot turn the retry into an endless cycle of AX writes.
-        setAxFrame(frame.topLeftCorner, frame.size, retryOnRejection: changed, reason: changed ? .tile : .retry)
+    final func nativeStateResponded() {
+        if case .awaitingResponse = tileRetry { tileRetry = .afterResponse }
     }
 
     @MainActor
-    final func setAxFrame(_ topLeft: Point?, _ size: CGSize?, retryOnRejection: Bool = false, reason: WindowFrameReason = .direct) {
-        frameWriteRevision += 1
-        retryTiledFrame = false
-        guard retryOnRejection else {
-            writeAxFrame(topLeft, size, reason: reason, onRejected: nil)
-            return
-        }
-        let revision = frameWriteRevision
-        let generation = nativeGeometryGeneration
-        writeAxFrame(topLeft, size, reason: reason) { [weak self] in
-            guard let self, frameWriteRevision == revision, nativeGeometryGeneration == generation,
-                  lifeStatus == .alive, parent is TilingContainer, lastAppliedLayoutPhysicalRect != nil
-            else { return }
-            retryTiledFrame = true
-            if !isUnitTest && currentlyManipulatedWithMouseWindowId == nil {
-                scheduleCancellableCompleteRefreshSession(.ax("frameWriteRejected"), request: .retry)
+    final func applyTiledFrame(_ frame: Rect, now: @autoclosure () -> ContinuousClock.Instant = .now) {
+        let changed = lastAppliedLayoutPhysicalRect != frame
+        let retry = changed ? nil : tileRetry
+        if !changed {
+            switch retry {
+                case nil: return
+                case .awaitingResponse(let until), .cooldown(let until):
+                    guard now() >= until else { return }
+                case .immediate, .afterResponse: break
             }
         }
+        lastAppliedLayoutPhysicalRect = frame
+        beginFrameWrite()
+        let revision = frameWriteRevision
+        let generation = nativeGeometryGeneration
+        writeAxFrame(frame.topLeftCorner, frame.size, reason: changed ? .tile : .retry) { [weak self] in
+            guard let self, frameWriteRevision == revision, nativeGeometryGeneration == generation,
+                  lifeStatus == .alive, parent is TilingContainer, lastAppliedLayoutPhysicalRect == frame
+            else { return }
+            switch retry {
+                case nil:
+                    tileRetry = .immediate
+                    if !isUnitTest && currentlyManipulatedWithMouseWindowId == nil {
+                        scheduleCancellableCompleteRefreshSession(.ax("frameWriteRejected"), request: .retry)
+                    }
+                case .immediate:
+                    // Ask for a native state check. Independent layouts that do not
+                    // read native state can still retry after the first backoff.
+                    tileRetry = .awaitingResponse(until: .now + .seconds(enumerationRetryDelaySeconds(attempt: 0)))
+                    scheduleEnumerationRetry(.window(windowId))
+                case .awaitingResponse:
+                    // A standalone probe can fail while the app is still hung. Keep
+                    // the first confirmed response eligible for immediate recovery.
+                    tileRetry = .awaitingResponse(until: .now + .seconds(30))
+                case .afterResponse, .cooldown:
+                    // A responsive app may still refuse this size. Only probe on a later
+                    // unrelated layout, never schedule a refresh from the probe itself.
+                    tileRetry = .cooldown(until: .now + .seconds(30))
+            }
+        }
+    }
+
+    @MainActor
+    private func beginFrameWrite() {
+        frameWriteRevision += 1
+        tileRetry = nil
+    }
+
+    @MainActor
+    final func setAxFrame(_ topLeft: Point?, _ size: CGSize?, reason: WindowFrameReason = .direct) {
+        beginFrameWrite()
+        writeAxFrame(topLeft, size, reason: reason, onRejected: nil)
     }
 
     @MainActor

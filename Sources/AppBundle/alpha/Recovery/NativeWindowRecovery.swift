@@ -66,5 +66,6 @@ func confirmedNativeState(
         scheduleEnumerationRetry(.window(window.windowId))
         return nil
     }
+    if state == .normal { window.nativeStateResponded() }
     return state
 }
