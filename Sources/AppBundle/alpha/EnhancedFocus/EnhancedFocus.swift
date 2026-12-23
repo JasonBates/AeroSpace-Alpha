@@ -65,7 +65,10 @@ import Common
 /// nowhere until the user picks a window. AeroSpace ignores itself as the frontmost app, so its focus stays put.
 @MainActor func takeKeystrokesForEmptyWorkspace() {
     if isUnitTest || serverArgs.isReadOnly { return }
-    NSRunningApplication.current.activateForFocus()
+    // The ordinary cooperative activation request can be refused while the app
+    // that just lost a window still has a parked sibling keyed. Only take focus
+    // for the empty workspace protected by the close hold.
+    NSApp.activate(ignoringOtherApps: true)
 }
 
 @MainActor func hasFocusSettledOnHeldWorkspace(_ nativeFocused: Window?, hold: WorkspaceFocusHold?, aeroSpaceIsFrontmost: Bool) -> Bool {
