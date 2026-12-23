@@ -1,30 +1,50 @@
 <p align="center">
-  <img src="docs/assets/alpha-logo.svg" width="168" alt="AeroSpace Alpha logo">
+  <img src="docs/assets/alpha-logo.svg" width="96" alt="AeroSpace Alpha logo">
 </p>
 
 <h1 align="center">AeroSpace α</h1>
 
 <p align="center">
-  An extended build of <a href="https://github.com/nikitabobko/AeroSpace">AeroSpace</a>, the i3-like tiling window manager for macOS,<br>
-  with pending upstream fixes, adaptive widescreen layouts, Focus Mode,<br>
-  and multi-monitor support that works, using the occasional private API<br>
+  <strong>AeroSpace for big screens and multiple monitors.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/JasonBates/AeroSpace-Alpha/releases/latest">download</a> ·
-  <a href="https://github.com/nikitabobko/AeroSpace">upstream</a> ·
-  <a href="docs/quick-start.md">quick start</a> ·
-  <a href="docs/personal-build.md">build notes</a> ·
+  One window sits at a comfortable reading width. Three fill the screen side by side.<br>
+  Focus Mode brings one window front and centre and dims the rest.<br>
+  Move a window to another display and keep typing right where you left off.
+</p>
+
+<p align="center">
+  Already using <a href="https://github.com/nikitabobko/AeroSpace">AeroSpace</a> on macOS? Keep your config and shortcuts.
+</p>
+
+<p align="center">
+  <a href="https://github.com/JasonBates/AeroSpace-Alpha/releases/latest"><strong>Download Alpha</strong></a> ·
+  <a href="docs/quick-start.md">Quick start</a> ·
+  <a href="docs/features.md">Features</a> ·
+  <a href="docs/upstream-fixes.md">Included fixes</a> ·
+  <a href="docs/personal-build.md">Build notes</a> ·
   <a href="LICENSE.txt">MIT</a>
 </p>
 
-<br>
+<p align="center">
+  <img src="docs/assets/alpha-overview.gif" width="960" alt="One centred window grows into a three-window layout. Focus Mode brings Research forward. Moving it to a second display recentres the other two windows.">
+</p>
 
-AeroSpace Alpha is a build of [AeroSpace](https://github.com/nikitabobko/AeroSpace), the tiling window manager for macOS, for people who use a wide monitor or more than one.
+<p align="center">
+  <em>Illustration with <a href="docs/quick-start.md#add-margins-on-a-large-display">adaptive layout</a> and the <a href="docs/features.md#a-native-focused-window-border">window border</a> enabled.</em>
+  · <a href="docs/assets/alpha-overview.mp4">Watch the video</a> · <a href="docs/assets/alpha-overview.png">View a still</a>
+</p>
 
-It fixes the problems that show up on those setups: keystrokes going to the wrong window, windows jumping back to another monitor, and crashes when a display is plugged in or wakes up. It adds layouts that keep windows centred and comfortable on a big screen.
+## Why try Alpha?
 
-It replaces the stock app, uses your existing config as it is, and includes fixes that upstream has not released yet.
+**Does a single browser window need your whole screen?** Turn on adaptive layout for that screen. Start with one centred column at 33% width. Add a second and the pair expands to 66%. A third uses the full width. You can adjust the first two percentages.
+
+**Want to concentrate without rearranging your windows?** Press Option+Return in the starter config to centre the active window and dim the rest. Press it again to put the window back in its tile.
+
+**Two terminals, two screens. Which one gets your keystrokes?** Alpha targets the window you select, even when the same app is open on both displays. An optional built-in border shows where your next keystroke will go.
+
+Alpha replaces the stock [AeroSpace](https://github.com/nikitabobko/AeroSpace) tiling window manager for macOS. It includes [selected fixes from upstream contributors](docs/upstream-fixes.md) and uses [private macOS functions for cross-display focus](#things-to-know).
 
 ## What you get
 
