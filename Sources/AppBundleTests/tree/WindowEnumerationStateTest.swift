@@ -45,6 +45,30 @@ final class WindowEnumerationStateTest: XCTestCase {
         XCTAssertTrue(shouldRegisterFocusedWindow(lifeStatus: state.lastStatuses[3], incomplete: state.pendingFocus != nil))
     }
 
+    func testLateTabAfterTimeoutKeepsUnrelatedWindowAndRespectsOptOut() {
+        for enabled in [false, true] {
+            state = WindowEnumerationState()
+            refresh([1: .alive, 3: .alive], nativeTabs: enabled)
+            state.pendingFocus = 2
+            let pending = refresh([1: .invisible, 2: .invisible, 3: .alive], nativeTabs: enabled)
+            XCTAssertNil(pending.swap)
+            XCTAssertNil(refresh([:], incomplete: true, nativeTabs: enabled).swap)
+            XCTAssertEqual(state.pendingFocus, 2)
+            XCTAssertEqual(state.lastStatuses[3], .alive)
+
+            let result = refresh([1: .invisible, 2: .alive, 3: .alive], nativeTabs: enabled)
+            XCTAssertNil(state.pendingFocus)
+            XCTAssertEqual(result.windows[2], .alive)
+            XCTAssertEqual(result.windows[3], .alive)
+            if enabled {
+                XCTAssertEqual(result.swap?.background, 1)
+                XCTAssertEqual(result.swap?.frontmost, 2)
+            } else {
+                XCTAssertNil(result.swap)
+            }
+        }
+    }
+
     func testLateFocusedTabRemapsAfterBothWindowsWereInvisible() {
         refresh([1: .alive])
         state.pendingFocus = 2
