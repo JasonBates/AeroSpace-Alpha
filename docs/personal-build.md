@@ -586,8 +586,8 @@ update was three merges (`23d5205`, `c419f4b`, `c736e8e`). The November 2026
 identity update merged upstream through `c960a8ac`. The December update
 merged through `cd5b6f50` and `167a0cf7`, reconciled the Accessibility
 timeout changes, then merged through `381b3e2b` (v0.22.1-Beta). Alpha 2.3
-shipped with the subsequent changes through `a35cf196`. The [Alpha 2.4
-development build](releases/2.4.md) merged `fe2dc612` (v0.22.2-Beta) for the
+shipped with the subsequent changes through `a35cf196`. [Alpha 2.4](releases/2.4.md)
+merged `fe2dc612` (v0.22.2-Beta) for the
 macOS 27.3 permission changes, then `1bca9751` for Accessibility reads.
 Alpha still distinguishes a refused window change from one that timed out.
 

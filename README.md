@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/JasonBates/AeroSpace-Alpha/releases/latest"><strong>Download Alpha</strong></a> ·
+  <a href="docs/releases/2.4.md">What’s new in 2.4</a> ·
   <a href="docs/quick-start.md">Quick start</a> ·
   <a href="docs/features.md">Features</a> ·
   <a href="docs/upstream-fixes.md">Included fixes</a> ·
@@ -48,7 +49,7 @@ Alpha replaces the stock [AeroSpace](https://github.com/nikitabobko/AeroSpace) t
 
 ## What you get
 
-- **Multi-monitor focus and movement that work.** Focus lands on the window you asked for, workspaces return to a monitor that comes back, and displays can change without a crash.
+- **Multi-monitor focus and movement.** Pick a window from an app’s Window menu and Alpha reveals its workspace on the display it belongs to. Reconnect a monitor and its workspaces can follow it, even if you moved the screen.
 - **Adaptive widescreen layouts.** One window sits centred at a comfortable width; the layout widens as you add columns and rows.
 - **Focus Mode.** Centre the window you are working in and dim the rest, then go back to your tiles.
 - **Floating windows that behave.** Resize, centre and nudge them from the keyboard, place them by rule, and drag them across monitors without a jump back.
@@ -124,9 +125,13 @@ Each section here is a summary. [docs/features.md](docs/features.md) has the ful
 
 ### Multi-monitor focus and movement
 
-When you have terminals on two monitors, macOS can raise the one on the right and send your keystrokes to the one on the left ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101)). Starting with Alpha 2.4, Alpha asks macOS to focus the exact window with “Displays have separate Spaces” either on or off.
+When you have terminals on two monitors, macOS can raise the one on the right and send your keystrokes to the one on the left ([issue #101](https://github.com/nikitabobko/AeroSpace/issues/101)). Alpha 2.4 asks macOS to focus the exact window you chose, whether “Displays have separate Spaces” is on or off.
 
-Around that fix: a monitor that drops out and comes back gets its workspaces back; closing the lid, plugging in a display or waking the Mac re-tiles at once and does not crash; closing a window keeps you on its workspace; and switching workspace on one monitor no longer changes another. `move` can carry a window across monitors and wrap around the row. Tested daily on three side-by-side monitors and a laptop. [More](docs/features.md#multi-monitor-focus-and-movement-that-work).
+Choose a window from the active app’s **Window** menu and Alpha reveals its workspace. Close the last window on a workspace and Alpha takes keyboard focus so a second ⌘W won’t close a hidden window.
+
+Use `move` to send a window across monitors or wrap it around the row. If an app occupies the destination display in native macOS fullscreen, Alpha leaves your window in place. Exit fullscreen on that display and try again.
+
+Alpha re-tiles when you close the lid, connect a display or wake your Mac. When macOS identifies a returning display, its workspaces can follow it to a new position. Workspaces you moved yourself stay where you put them. [More about multi-monitor behaviour](docs/features.md#multi-monitor-focus-and-movement-that-work).
 
 ### Adaptive widescreen layouts
 
@@ -182,7 +187,7 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
-[Alpha 2.4 development notes](docs/releases/2.4.md) cover the changes since the published release.
+[AeroSpace Alpha 2.4](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.4) improves keyboard focus across displays, remembers where workspaces belong when a monitor reconnects and skips unnecessary redraws in Focus Mode. You can also set a different border width on each display. [Read the 2.4 release notes](docs/releases/2.4.md).
 
 [AeroSpace Alpha 2.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.3) returns a window restored from the Dock to the screen it left, even when its workspace is gone. It builds on 2.2, which made everyday shortcuts faster, brought windows from other displays into Focus Mode and remembers more of your layout after a restart. Read the release notes for [2.3](docs/releases/2.3.md) and [2.2](docs/releases/2.2.md).
 
@@ -191,7 +196,7 @@ Release notes for published builds include [1.3](docs/releases/1.3.md), [1.2](do
 ## Things to know
 
 - **Releases are not on a schedule.** A new one appears when there is something worth shipping. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
-- **It tracks upstream.** The published 2.3 release includes upstream changes through [`a35cf196`](https://github.com/nikitabobko/AeroSpace/commit/a35cf196). The 2.4 development build includes [v0.22.2-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.2-Beta) and subsequent changes through [`1bca9751`](https://github.com/nikitabobko/AeroSpace/commit/1bca9751). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
+- **It tracks upstream.** Alpha 2.4 includes [v0.22.2-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.2-Beta) and subsequent changes through [`1bca9751`](https://github.com/nikitabobko/AeroSpace/commit/1bca9751). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
 - **Cross-monitor focus uses private macOS functions.** If either SkyLight function is missing, Alpha uses standard AeroSpace focus for the session. If a call fails, Alpha falls back for that request. After three consecutive failures it uses standard focus until you restart Alpha.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
 - **Building:** releases are produced by the `release-alpha` GitHub workflow, which signs, notarizes and publishes a zip for a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).
