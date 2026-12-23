@@ -1,9 +1,22 @@
+import Common
 import Foundation
 import os
 
 /// One active write and at most one newer snapshot. The worker never needs
 /// the main actor, even while termination waits for it to finish.
 final class LayoutWriter: Sendable {
+    private static let logger = Logger(subsystem: aeroSpaceAppId, category: "layout-save")
+
+    struct FailureLogLimiter {
+        private var nextReport: ContinuousClock.Instant?
+
+        mutating func shouldReport(at now: ContinuousClock.Instant) -> Bool {
+            if let nextReport, now < nextReport { return false }
+            nextReport = now.advanced(by: .seconds(60))
+            return true
+        }
+    }
+
     private struct Request: Equatable, Sendable {
         let layout: PersistedLayout
         let url: URL
@@ -13,6 +26,7 @@ final class LayoutWriter: Sendable {
         var lastSaved: Request?
         var pending: Request?
         var running = false
+        var failureLog = FailureLogLimiter()
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -59,6 +73,11 @@ final class LayoutWriter: Sendable {
             } catch {
                 // Keep the last successful snapshot. A later refresh can retry
                 // this layout or supply a newer one without waiting for the disk.
+                if state.withLock({ $0.failureLog.shouldReport(at: .now) }) {
+                    // Descriptions can include the user's path or window data.
+                    let failure = error as NSError
+                    Self.logger.error("Could not save layout (\(failure.domain, privacy: .public) \(failure.code))")
+                }
             }
         }
     }

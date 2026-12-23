@@ -60,6 +60,16 @@ final class LayoutRecoveryTest: XCTestCase {
 
     private let url = FileManager.default.temporaryDirectory.appending(path: "layout-test-\(UUID().uuidString).json")
 
+    func testPersistentSaveErrorsAreReportedAtMostOncePerMinute() {
+        var limiter = LayoutWriter.FailureLogLimiter()
+        let start = ContinuousClock.now
+        XCTAssertTrue(limiter.shouldReport(at: start))
+        XCTAssertFalse(limiter.shouldReport(at: start))
+        XCTAssertFalse(limiter.shouldReport(at: start.advanced(by: .seconds(59))))
+        XCTAssertTrue(limiter.shouldReport(at: start.advanced(by: .seconds(60))))
+        XCTAssertFalse(limiter.shouldReport(at: start.advanced(by: .seconds(61))))
+    }
+
     func testSaveFailureLeavesNextAttemptArmed() {
         struct Failure: Error {}
         let attempts = OSAllocatedUnfairLock(initialState: 0)
