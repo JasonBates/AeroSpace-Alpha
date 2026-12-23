@@ -88,6 +88,28 @@ final class FloatingFramePersistenceTest: XCTestCase {
         XCTAssertEqual(afterMove, recentered)
     }
 
+    func testPromotedPopupRecoversItsSavedWorkspaceAndFloatingFrame() async throws {
+        let saved = try await saveFloatingWindow()
+        let work = desktop()
+        resetPersistedLayoutStateForTests(pending: saved)
+        let panel = TestWindow.new(id: 2, parent: macosPopupWindowsContainer, rect: recentered)
+        defer { forgetWindowWorkspace(panel.windowId) }
+        panel.nativeWindowIdForTest = 42
+        let initial = try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: panel)
+        XCTAssertFalse(initial)
+        XCTAssertTrue(panel.parent === macosPopupWindowsContainer)
+        XCTAssertEqual(panel.setAxFrameCallCountForTest, 0)
+
+        let other = Workspace.get(byName: "other")
+        panel.bind(to: other.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        let promoted = try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: panel)
+        XCTAssertTrue(promoted)
+        XCTAssertTrue(panel.parent === work.floatingWindowsContainer)
+        try await work.layoutWorkspace()
+        let restored = try await panel.getAxRect(.nonCancellable)
+        XCTAssertEqual(restored, original)
+    }
+
     func testRestoredPanelFitsShorterDisplay() async throws {
         let saved = try await saveFloatingWindow()
         let work = desktop(height: 900)

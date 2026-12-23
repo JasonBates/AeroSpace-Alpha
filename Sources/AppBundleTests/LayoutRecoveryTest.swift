@@ -26,14 +26,36 @@ final class LayoutRecoveryTest: XCTestCase {
     func testStartupSuppressesSavesAndAnnouncesEachMatchingWindowOnce() {
         var state = LayoutRecovery(layout)
         XCTAssertNil(state.snapshotForSave(layout))
-        XCTAssertEqual(state.detect(51, identity: id, canPlaceLate: true), .awaitingRestore)
+        XCTAssertEqual(state.detect(51, identity: id, canPlace: true), .awaitingRestore)
         XCTAssertEqual(state.beginRestore(), layout)
         XCTAssertNil(state.snapshotForSave(layout))
         XCTAssertEqual(state.finishRestore([id]), [51])
         XCTAssertNil(state.beginRestore())
-        XCTAssertEqual(state.detect(52, identity: id, canPlaceLate: true), .newWindow)
+        XCTAssertEqual(state.detect(52, identity: id, canPlace: true), .newWindow)
         XCTAssertEqual(state.snapshotForSave(layout), layout)
         XCTAssertNil(state.snapshotForSave(PersistedLayout(monitors: [])))
+    }
+
+    func testPopupPromotedBeforeStartupRestoreIsQueuedOnceOnPromotion() {
+        var state = LayoutRecovery(layout)
+        _ = state.detect(51, identity: id, canPlace: false)
+        XCTAssertEqual(state.detect(51, identity: id, canPlace: true), .awaitingRestore)
+        XCTAssertEqual(state.beginRestore(), layout)
+        XCTAssertEqual(state.finishRestore([id]), [51])
+        XCTAssertEqual(state.detect(52, identity: id, canPlace: true), .newWindow)
+    }
+
+    func testPopupPromotionAfterRestoreDoesNotAnnounceOrClaimEarly() {
+        let placement = PendingPlacement(workspace: "work", isFloating: false, singleWindowWidthAdjustment: 75, floatingFrame: nil)
+        for startup in [true, false] {
+            var state = LayoutRecovery(layout)
+            if startup { _ = state.detect(51, identity: id, canPlace: false) }
+            _ = state.beginRestore()
+            XCTAssertTrue(state.finishRestore([]).isEmpty)
+            if !startup { _ = state.detect(51, identity: id, canPlace: false) }
+            XCTAssertEqual(state.detect(51, identity: id, canPlace: true), .late(placement))
+            XCTAssertEqual(state.detect(52, identity: id, canPlace: true), .newWindow)
+        }
     }
 
     private let url = FileManager.default.temporaryDirectory.appending(path: "layout-test-\(UUID().uuidString).json")
@@ -128,9 +150,9 @@ final class LayoutRecoveryTest: XCTestCase {
         _ = state.finishRestore([])
         var other = id
         other.launchedAtMillis = 31
-        XCTAssertEqual(state.detect(81, identity: other, canPlaceLate: true), .newWindow)
+        XCTAssertEqual(state.detect(81, identity: other, canPlace: true), .newWindow)
         let placement = PendingPlacement(workspace: "work", isFloating: false, singleWindowWidthAdjustment: 75, floatingFrame: nil)
-        XCTAssertEqual(state.detect(82, identity: id, canPlaceLate: true), .late(placement))
-        XCTAssertEqual(state.detect(83, identity: id, canPlaceLate: true), .newWindow)
+        XCTAssertEqual(state.detect(82, identity: id, canPlace: true), .late(placement))
+        XCTAssertEqual(state.detect(83, identity: id, canPlace: true), .newWindow)
     }
 }

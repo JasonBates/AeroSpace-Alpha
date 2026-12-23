@@ -28,14 +28,17 @@ struct LayoutRecovery {
     mutating func detect(
         _ windowId: OpaqueWindowId,
         identity: @autoclosure () -> PersistedWindowIdentity?,
-        canPlaceLate: Bool,
+        canPlace: Bool,
     ) -> Detection {
-        guard !unresolved.isEmpty, let id = identity(), let placement = unresolved.take(id) else { return .newWindow }
+        // A provisional popup is detected again on promotion. Leave its placement
+        // unclaimed and don't announce it while it has no workspace.
+        guard canPlace, !unresolved.isEmpty,
+              let id = identity(), let placement = unresolved.take(id) else { return .newWindow }
         if case .detecting(.some) = phase {
             awaitingAnnouncement.insert(windowId)
             return .awaitingRestore
         }
-        return canPlaceLate ? .late(placement) : .newWindow
+        return .late(placement)
     }
 
     /// Do not keep a mutable reference to this state while applying the tree asynchronously.

@@ -51,7 +51,7 @@ private var persistedLayoutUrl: URL {
     let action = recovery.detect(
         window.windowId,
         identity: persistedIdentity(of: window),
-        canPlaceLate: window.parent is TilingContainer || window.parent is FloatingWindowsContainer,
+        canPlace: window.parent is TilingContainer || window.parent is FloatingWindowsContainer,
     )
     switch action {
         case .newWindow: return false
