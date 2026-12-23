@@ -9,7 +9,7 @@ import Common
     set { nativeFocus.hold = newValue }
 }
 
-@MainActor func updateFocusCache(_ nativeFocused: Window?) {
+@MainActor func updateFocusCache(_ nativeFocused: Window?, forActivation: Bool = false) {
     if nativeFocused?.parent is MacosPopupWindowsContainer { return }
     if let nativeFocused, nativeFocused.lifeStatus != .alive {
         nativeFocus.invalidateReading()
@@ -38,9 +38,10 @@ import Common
         case .considerAdoption:
             // A minimized window may not have a visual workspace yet. Retry it when
             // normalization has put it back into the tree.
-            if let nativeFocused, isActivationArtifact(nativeFocused) {
+            let previous = forActivation ? nil : nativeFocus.lastAdoptedWindowId
+            if let nativeFocused, isActivationArtifact(nativeFocused, switchingFrom: previous) {
                 _ = WindowTrace.begin(.ignoreParkedFocus, id, outcome: .skipped)
-                nativeFocus.acknowledge(id)
+                nativeFocus.acknowledge(id, adopted: false)
             } else if nativeFocused?.focusWindow() ?? true {
                 nativeFocus.acknowledge(id)
             }
@@ -79,15 +80,20 @@ import Common
     hold?.rejects(currentWorkspace: globalFocus.workspace.name, nativeWorkspace: nativeFocused.visualWorkspace?.name, now: now) == true
 }
 
-/// Upstream PR #2280. When an app with windows on two monitors is activated, macOS may make one of
-/// its off-screen windows (parked, on an invisible workspace) the key window. That window cannot
-/// have been clicked, so adopting the focus would pull its workspace onto its monitor for no reason.
-///
-/// Narrowed from the PR: a window on an invisible workspace is ignored only while the same app has
-/// a window on a visible workspace. If nothing of the app is visible, the user asked for it
-/// (Cmd-Tab, a Dock click, a notification), and its workspace must come up as before.
-@MainActor func isActivationArtifact(_ nativeFocused: Window) -> Bool {
+/// On app activation macOS can key a parked sibling instead of a visible window (#2280).
+/// The Window menu produces the same reading within an already active app. Follow that
+/// switch only when macOS and Alpha previously agreed on a still-visible source window.
+/// A command can change Alpha's focus before macOS has activated the requested app.
+@MainActor func isActivationArtifact(_ nativeFocused: Window, switchingFrom previous: OpaqueWindowId? = nil) -> Bool {
     if nativeFocused.visualWorkspace?.isVisible != false { return false }
+    if let previous, let source = globalFocus.windowOrNil,
+       source.windowId == previous, source.app === nativeFocused.app,
+       source.lifeStatus == .alive, source.layoutReason == .standard,
+       source.nodeWorkspace?.isVisible == true, !source.isHiddenInCorner
+    {
+        return false
+    }
+    // Cmd-Tab, Dock and notification clicks must still reveal an entirely hidden app.
     let pid = nativeFocused.app.pid
     return Workspace.all.contains { workspace in
         workspace.isVisible && workspace.allInhabitedLeafWindowsRecursive.contains { $0.app.pid == pid }

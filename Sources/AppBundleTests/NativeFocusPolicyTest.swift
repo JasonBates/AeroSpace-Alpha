@@ -5,6 +5,18 @@ import XCTest
 final class NativeFocusPolicyTest: XCTestCase {
     private let start = Date(timeIntervalSince1970: 100)
 
+    func testOnlyAdoptedReadingsEstablishTheSourceOfAWindowSwitch() {
+        var policy = NativeFocusPolicy()
+        policy.acknowledge(1)
+        XCTAssertEqual(policy.lastAdoptedWindowId, 1)
+        policy.acknowledge(2, adopted: false)
+        XCTAssertNil(policy.lastAdoptedWindowId)
+        XCTAssertEqual(policy.observe(2, currentWorkspace: nil, nativeWorkspace: nil, aeroSpaceIsFrontmost: false, now: start), .unchanged)
+        policy.acknowledge(1)
+        policy.invalidateReading()
+        XCTAssertNil(policy.lastAdoptedWindowId)
+    }
+
     func testHoldSuppressesRepeatedFocusUntilExactExpiry() {
         var policy = NativeFocusPolicy()
         policy.hold = WorkspaceFocusHold(workspaceName: "work", since: start)
@@ -12,6 +24,7 @@ final class NativeFocusPolicyTest: XCTestCase {
             policy.observe(1, currentWorkspace: "work", nativeWorkspace: "other", aeroSpaceIsFrontmost: false, now: start.addingTimeInterval(seconds))
         }
         XCTAssertEqual(sample(0), .keepWorkspace)
+        XCTAssertNil(policy.lastAdoptedWindowId)
         XCTAssertEqual(sample(0.999), .unchanged)
         XCTAssertEqual(sample(1), .considerAdoption)
         XCTAssertNil(policy.hold)

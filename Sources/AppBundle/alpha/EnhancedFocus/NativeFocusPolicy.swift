@@ -33,12 +33,18 @@ struct NativeFocusPolicy {
     }
 
     private struct Reading {
+        enum Outcome { case adopted, ignored, held }
         let windowId: OpaqueWindowId?
-        let held: Bool
+        let outcome: Outcome
+        var held: Bool { outcome == .held }
     }
 
     var hold: WorkspaceFocusHold?
     private var last: Reading?
+
+    // The last native reading is evidence of a switch within an app only if
+    // it agreed with Alpha. A held or ignored reading still suppresses duplicates.
+    var lastAdoptedWindowId: OpaqueWindowId? { last?.outcome == .adopted ? last?.windowId : nil }
 
     mutating func invalidateReading() { last = nil }
 
@@ -58,14 +64,14 @@ struct NativeFocusPolicy {
         }
         if let last, last.windowId == windowId, last.held == held { return .unchanged }
         if held {
-            last = Reading(windowId: windowId, held: true)
+            last = Reading(windowId: windowId, outcome: .held)
             return .keepWorkspace
         }
         return .considerAdoption
     }
 
     /// A window that cannot be focused yet must be retried on the next observation.
-    mutating func acknowledge(_ windowId: OpaqueWindowId?) {
-        last = Reading(windowId: windowId, held: false)
+    mutating func acknowledge(_ windowId: OpaqueWindowId?, adopted: Bool = true) {
+        last = Reading(windowId: windowId, outcome: adopted ? .adopted : .ignored)
     }
 }

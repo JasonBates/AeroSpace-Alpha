@@ -16,6 +16,75 @@ final class WorkspaceFocusRecoveryTest: XCTestCase {
         updateFocusCache(nil)
     }
 
+    func testWindowMenuRevealsTheSelectedSiblingOnItsOwnMonitor() async throws {
+        let displays = lifecycleMonitors(3)
+        setMonitorInfosForTests(displays)
+        let left = displays[0].visibleWorkspace
+        let middle = displays[1].visibleWorkspace
+        let right = displays[2].visibleWorkspace
+        let hidden = Workspace.get(byName: "other")
+        XCTAssertTrue(displays[1].bindWorkspace(hidden))
+        let app = TestApp(pid: 101)
+        let visible = TestWindow.new(id: 1, parent: left.rootTilingContainer, app: app)
+        let selected = TestWindow.new(id: 2, parent: hidden.rootTilingContainer, app: app)
+        let previous = appForTests
+        defer { appForTests = previous }
+        visible.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable, forActivation: true)
+        XCTAssertTrue(globalFocus.windowOrNil === visible)
+        XCTAssertTrue(displays[1].visibleWorkspace === middle)
+
+        selected.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable)
+        XCTAssertTrue(globalFocus.windowOrNil === selected)
+        XCTAssertTrue(displays[1].visibleWorkspace === hidden)
+        XCTAssertTrue(displays[0].visibleWorkspace === left)
+        XCTAssertTrue(displays[2].visibleWorkspace === right)
+    }
+
+    func testReactivationCannotRevealAParkedSiblingEvenAfterAnotherRead() async throws {
+        let home = globalFocus.workspace
+        let hidden = Workspace.get(byName: "other")
+        let visible = TestWindow.new(id: 1, parent: home.rootTilingContainer)
+        let parked = TestWindow.new(id: 2, parent: hidden.rootTilingContainer)
+        let previous = appForTests
+        defer { appForTests = previous }
+        visible.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable)
+        parked.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable, forActivation: true)
+        _ = try await syncFocusFromMacOs(.cancellable)
+        XCTAssertTrue(globalFocus.windowOrNil === visible)
+        XCTAssertFalse(hidden.isVisible)
+    }
+
+    func testAppSwitchBeforeActivationNotificationDoesNotRevealParkedWindow() {
+        let home = globalFocus.workspace
+        let hidden = Workspace.get(byName: "other")
+        let visible = TestWindow.new(id: 1, parent: home.rootTilingContainer)
+        let parked = TestWindow.new(id: 2, parent: hidden.rootTilingContainer)
+        let otherApp = TestWindow.new(id: 3, parent: home.rootTilingContainer, app: TestApp(pid: 102))
+        updateFocusCache(otherApp)
+        // Alpha already requested the visible sibling, but macOS activates the parked one.
+        XCTAssertTrue(visible.focusWindow())
+        updateFocusCache(parked)
+        XCTAssertTrue(globalFocus.windowOrNil === visible)
+        XCTAssertFalse(hidden.isVisible)
+    }
+
+    func testClosingTheFocusedWindowDoesNotRevealItsParkedSibling() {
+        let home = globalFocus.workspace
+        let hidden = Workspace.get(byName: "other")
+        let visible = TestWindow.new(id: 1, parent: home.rootTilingContainer)
+        let parked = TestWindow.new(id: 2, parent: hidden.rootTilingContainer)
+        updateFocusCache(visible)
+        workspaceFocusHold = workspaceFocusHold(forLeaving: visible)
+        visible.closeAxWindow()
+        updateFocusCache(parked)
+        XCTAssertTrue(globalFocus.workspace === home)
+        XCTAssertFalse(hidden.isVisible)
+    }
+
     func testFocusLeavesOtherWindowsAttachedDuringReads() async throws {
         let ws = globalFocus.workspace
         let tile = TestWindow.new(id: 1, parent: ws.rootTilingContainer)
@@ -66,8 +135,9 @@ final class WorkspaceFocusRecoveryTest: XCTestCase {
         let workspace = Workspace.get(byName: "external")
         let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
         XCTAssertTrue(window.focusWindow())
-        let other = Workspace.get(byName: "other")
         for command in ["workspace external", "workspace --fail-if-noop external", "workspace --auto-back-and-forth external"] {
+            // The command refresh can collect the now-empty workspace between iterations.
+            let other = Workspace.get(byName: "other")
             XCTAssertTrue(mainMonitorInfo.setVisibleWorkspace(other))
             XCTAssertFalse(workspace.isVisible)
             let result = await parseCommand(command).cmdOrDie.run(.defaultEnv, .emptyStdin)

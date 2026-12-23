@@ -18,7 +18,7 @@ import Common
     if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, cm) }
     // Updating focus can itself make a previously hidden workspace visible.
     let wasVisible = forActivation && nativeFocused?.nodeWorkspace?.isVisible == true
-    updateFocusCache(nativeFocused)
+    updateFocusCache(nativeFocused, forActivation: forActivation)
     return nativeFocused.map { ($0, wasVisible) }
 }
 

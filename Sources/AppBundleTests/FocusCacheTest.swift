@@ -3,7 +3,7 @@ import Testing
 import XCTest
 
 // Upstream PR #2280, narrowed so that Cmd-Tab, Dock and notification clicks still bring a hidden workspace up.
-// updateFocusCache itself needs a MacApp (macAppUnsafe), so the tests cover the decision it makes.
+// WorkspaceFocusRecoveryTest also exercises the native focus cache across successive readings.
 @MainActor
 final class FocusCacheTest: XCTestCase {
     override func setUp() async throws { setUpWorkspacesForTests() }

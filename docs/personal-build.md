@@ -291,11 +291,11 @@ upstream window identity work, described under
   liveness enum is not needed; backoff unit-tested.
 - [#2280](https://github.com/nikitabobko/AeroSpace/pull/2280): activating an
   app with windows on two monitors no longer pulls a hidden workspace onto the
-  other monitor. Narrowed from the PR, which ignored every macOS focus on an
-  invisible workspace and so would have stopped Cmd-Tab, Dock and notification
-  clicks from bringing a hidden workspace up: the off-screen window is ignored
-  only while the same app has a window on a visible workspace
-  (`isActivationArtifact`, unit-tested).
+  other monitor. Cmd-Tab, Dock and notification clicks can still bring up an
+  entirely hidden app. A change within the active app, such as selecting a
+  sibling from its Window menu, can reveal a hidden workspace when the last
+  accepted macOS reading and Alpha agree on the visible source window.
+  Activation and window-close events retain their safeguards.
 - [#2316](https://github.com/nikitabobko/AeroSpace/pull/2316): apps that
   macOS 27 reports with process id -1 (Xcode 27 Device Hub, Java apps started
   through a launcher script) are detected and managed. Resolved by hand
