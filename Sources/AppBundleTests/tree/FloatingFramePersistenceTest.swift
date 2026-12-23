@@ -88,6 +88,20 @@ final class FloatingFramePersistenceTest: XCTestCase {
         XCTAssertEqual(afterMove, recentered)
     }
 
+    func testLateHiddenWindowKeepsItsSavedWorkspaceWithoutBeingRevealed() async throws {
+        let saved = try await saveFloatingWindow()
+        let work = desktop()
+        resetPersistedLayoutStateForTests(pending: saved)
+        let other = Workspace.get(byName: "other")
+        let panel = TestWindow.new(id: 2, parent: other.macOsNativeHiddenAppsWindowsContainer, rect: recentered)
+        panel.nativeWindowIdForTest = 42
+
+        let restored = try await restorePersistedPlacementIfNeeded(newlyDetectedWindow: panel)
+        XCTAssertTrue(restored)
+        XCTAssertTrue(panel.parent === work.macOsNativeHiddenAppsWindowsContainer)
+        XCTAssertEqual(panel.setAxFrameCallCountForTest, 0)
+    }
+
     func testPromotedPopupRecoversItsSavedWorkspaceAndFloatingFrame() async throws {
         let saved = try await saveFloatingWindow()
         let work = desktop()

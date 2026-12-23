@@ -203,7 +203,7 @@ extension Window {
     }
 
     /// Minimized windows and popups belong to no workspace, so there is nowhere to put them back to
-    @MainActor fileprivate var isRestorableNow: Bool {
+    @MainActor var isRestorableNow: Bool {
         switch parent {
             case is TilingContainer, is FloatingWindowsContainer: true
             default: isParkedNow
