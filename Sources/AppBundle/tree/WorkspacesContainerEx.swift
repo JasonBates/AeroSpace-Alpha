@@ -30,7 +30,7 @@ extension WorkspacesContainer {
         guard let parent = parent as? Monitor else { return false }
         if !isValidAssignment(workspace: workspace, point: parent.info.rect.topLeftCorner) { return false }
         workspace.bind(to: self, adaptiveWeight: 1, index: INDEX_BIND_LAST)
-        workspaceNameToHomeMonitorPoint[workspace.name] = nil // Placed explicitly: don't return it to an old monitor
+        forgetDisplacedWorkspace(named: workspace.name) // Placed explicitly: don't return it to an old monitor
         return true
     }
 }

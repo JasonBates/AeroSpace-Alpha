@@ -121,6 +121,89 @@ final class MonitorTest: XCTestCase {
         assertTrue(globalFocus.workspace === other)
     }
 
+    func testDisplacedWorkspacesFollowDisplayIdentityOnly() {
+        let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080), uuid: "left")
+        let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080), uuid: "right")
+        let replacement = testMonitor(2, right.rect, uuid: "replacement")
+        let shifted = testMonitor(3, Rect(topLeftX: 3840, topLeftY: 40, width: 1920, height: 1080), uuid: "right")
+        setMonitorInfosForTests([left, right])
+        let shown = Workspace.get(byName: "shown")
+        let hidden = Workspace.get(byName: "hidden")
+        let moved = Workspace.get(byName: "moved")
+        for (index, workspace) in [hidden, moved, shown].enumerated() {
+            TestWindow.new(id: OpaqueWindowId(UInt64(index + 1)), parent: workspace.rootTilingContainer)
+            assertTrue(right.setVisibleWorkspace(workspace))
+        }
+
+        setMonitorInfosForTests([left])
+        assertTrue(left.setVisibleWorkspace(moved))
+        setMonitorInfosForTests([left, replacement])
+        assertEquals(shown.workspaceMonitorInfo.rect, left.rect)
+        assertEquals(hidden.workspaceMonitorInfo.rect, left.rect)
+        setMonitorInfosForTests([left, replacement, shifted])
+        assertEquals(shifted.visibleWorkspace, shown)
+        assertEquals(hidden.workspaceMonitorInfo.rect, shifted.rect)
+        assertEquals(left.visibleWorkspace, moved)
+    }
+
+    func testSurvivingMonitorKeepsItsWorkspacesWhenItBecomesMain() {
+        let primary = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080), uuid: "primary")
+        let secondary = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080), uuid: "secondary")
+        let remaining = testMonitor(1, primary.rect, uuid: "secondary")
+        let returned = testMonitor(2, Rect(topLeftX: -1920, topLeftY: 40, width: 1920, height: 1080), uuid: "primary")
+        setMonitorInfosForTests([primary, secondary])
+        let first = Workspace.get(byName: "first")
+        let second = Workspace.get(byName: "second")
+        TestWindow.new(id: 1, parent: first.rootTilingContainer)
+        TestWindow.new(id: 2, parent: second.rootTilingContainer)
+        assertTrue(primary.setVisibleWorkspace(first))
+        assertTrue(secondary.setVisibleWorkspace(second))
+        assertTrue(second.focusWorkspace())
+
+        setMonitorInfosForTests([remaining])
+        assertEquals(remaining.visibleWorkspace, second)
+        setMonitorInfosForTests([remaining, returned])
+        assertEquals(returned.visibleWorkspace, first)
+        assertEquals(remaining.visibleWorkspace, second)
+    }
+
+    func testOneStepReplacementDoesNotInheritTheOriginalMonitor() {
+        let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080), uuid: "left")
+        let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080), uuid: "right")
+        let replacement = testMonitor(2, right.rect, uuid: "replacement")
+        setMonitorInfosForTests([left, right])
+        let workspace = Workspace.get(byName: "shown")
+        TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        assertTrue(right.setVisibleWorkspace(workspace))
+
+        setMonitorInfosForTests([left, replacement])
+        assertEquals(workspace.workspaceMonitorInfo.rect, left.rect)
+        setMonitorInfosForTests([left, right])
+        assertEquals(right.visibleWorkspace, workspace)
+    }
+
+    func testRestartWhileDisconnectedRemembersShiftedDisplay() async throws {
+        let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080), uuid: "left")
+        let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080), uuid: "right")
+        let shifted = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 40, width: 1920, height: 1080), uuid: "right")
+        setMonitorInfosForTests([left, right])
+        let workspace = Workspace.get(byName: "shown")
+        let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        window.nativeWindowIdForTest = 123
+        assertTrue(right.setVisibleWorkspace(workspace))
+        let connected = capturePersistedLayout()
+        setMonitorInfosForTests([left])
+        let data = try JSONEncoder().encode(capturePersistedLayout())
+        forgetDisplacedWorkspacesForTests()
+        try await applyPersistedLayout(JSONDecoder().decode(PersistedLayout.self, from: data), to: [window])
+        setMonitorInfosForTests([left, shifted])
+        assertEquals(shifted.visibleWorkspace, workspace)
+
+        assertTrue(left.setVisibleWorkspace(workspace))
+        try await applyPersistedLayout(connected, to: [window])
+        assertEquals(shifted.visibleWorkspace, workspace)
+    }
+
     func testWorkspaceShownElsewhereMeanwhileStaysThere() {
         let left = testMonitor(1, Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080))
         let right = testMonitor(2, Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080))
@@ -244,16 +327,18 @@ private struct MonitorTestMonitorInfo: MonitorInfo {
     let rect: Rect
     let visibleRect: Rect
     let isMain: Bool
+    let displayUUID: String?
     var width: CGFloat { rect.width }
     var height: CGFloat { rect.height }
 }
 
-private func testMonitor(_ id: Int, _ rect: Rect, visibleRect: Rect? = nil) -> MonitorInfo {
+private func testMonitor(_ id: Int, _ rect: Rect, visibleRect: Rect? = nil, uuid: String? = nil) -> MonitorInfo {
     MonitorTestMonitorInfo(
         monitorAppKitNsScreenScreensId: id,
-        name: "Test Monitor \(id)",
+        name: uuid == nil ? "Test Monitor \(id)" : "Identical model",
         rect: rect,
         visibleRect: visibleRect ?? rect,
         isMain: rect.topLeftX == 0 && rect.topLeftY == 0,
+        displayUUID: uuid,
     )
 }

@@ -1,18 +1,31 @@
 import Common
 
-/// Where each workspace lived before its monitor disappeared, so that it goes back when a monitor appears at that
-/// point again (wake from sleep, a cable glitch, the lid reopening). Cleared when the workspace is placed explicitly
-@MainActor var workspaceNameToHomeMonitorPoint: [String: Point] = [:]
-@MainActor private var homeMonitorPointToVisibleWorkspaceName: [Point: String] = [:]
+/// Remember the original screen even through another disconnect or an Alpha
+/// restart. Older layouts and virtual displays can lack a hardware identity.
+struct DisplacedHome: Codable, Equatable, Sendable {
+    let displayUUID: String?
+    let topLeftX: Double
+    let topLeftY: Double
+    let wasVisible: Bool
+
+    var point: Point { Point(x: topLeftX, y: topLeftY) }
+}
+
+@MainActor private(set) var displacedHomes: [String: DisplacedHome] = [:]
 
 @MainActor
 enum DisplayRecovery {
     /// Keep the focused workspace visible during an automatic move without clearing its home.
-    static func displace(_ source: WorkspacesContainer, from homePoint: Point, to mainMonitor: Monitor) {
-        homeMonitorPointToVisibleWorkspaceName[homePoint] = source.visibleWorkspaceNameOrStale
+    static func displace(_ source: WorkspacesContainer, from monitor: Monitor, to mainMonitor: Monitor) {
         let fallback = mainMonitor.getWorkspacesContainerOrCreate()
+        let point = monitor.info.rect.topLeftCorner
         for workspace in source.children.filterIsInstance(of: Workspace.self) {
-            workspaceNameToHomeMonitorPoint[workspace.name] = homePoint
+            if displacedHomes[workspace.name] == nil {
+                displacedHomes[workspace.name] = DisplacedHome(
+                    displayUUID: monitor.displayUUID, topLeftX: point.x, topLeftY: point.y,
+                    wasVisible: workspace.name == source.visibleWorkspaceNameOrStale,
+                )
+            }
             workspace.bind(to: fallback, adaptiveWeight: 1, index: INDEX_BIND_LAST)
             if workspace.name == focusedWorkspaceNameIfInitialized {
                 fallback.showBoundWorkspace(workspace)
@@ -20,27 +33,32 @@ enum DisplayRecovery {
         }
     }
 
-    /// Upstream moves the workspaces of a vanished monitor to the main monitor for good, and a monitor that comes back
-    /// shows an empty stub. Move them back instead, and show the workspace that was visible there
+    /// Fall back to the corner for old saves or unavailable identities, never
+    /// when a known different display is using the old coordinates.
+    static func matchingMonitor(uuid: String?, point: Point, among monitors: [Monitor]) -> Monitor? {
+        if let uuid, let exact = monitors.singleOrNil(where: { $0.displayUUID == uuid }) { return exact }
+        return monitors.singleOrNil { monitor in
+            monitor.info.rect.topLeftCorner == point && (uuid == nil || monitor.displayUUID == nil || monitor.displayUUID == uuid)
+        }
+    }
+
     static func restore(on monitors: [Point: Monitor], newMonitors: [Monitor]) {
-        if workspaceNameToHomeMonitorPoint.isEmpty { return }
-        for (point, monitor) in monitors {
+        if displacedHomes.isEmpty { return }
+        let live = Array(monitors.values)
+        for workspace in Workspace.all {
+            guard let home = displacedHomes[workspace.name],
+                  let monitor = matchingMonitor(uuid: home.displayUUID, point: home.point, among: live)
+            else { continue }
             let container = monitor.getWorkspacesContainerOrCreate()
-            for workspace in Workspace.all where workspaceNameToHomeMonitorPoint[workspace.name] == point {
-                workspaceNameToHomeMonitorPoint[workspace.name] = nil
-                // An explicit placement already cleared the saved home. A workspace still visible
-                // here was shown automatically on disconnect and should follow its monitor back.
-                _ = container.bindWorkspace(workspace)
-            }
-            // Only a monitor that has just appeared: one that was already there keeps showing what it showed
-            if newMonitors.contains(where: { $0 === monitor }),
-               let name = homeMonitorPointToVisibleWorkspaceName.removeValue(forKey: point),
-               let workspace = Workspace.all.first(where: { $0.name == name }),
-               workspace.parent === container
-            {
-                _ = container.setVisibleWorkspace(workspace)
+            forgetDisplacedWorkspace(named: workspace.name)
+            if container.bindWorkspace(workspace), home.wasVisible, newMonitors.contains(where: { $0 === monitor }) {
+                container.showBoundWorkspace(workspace)
             }
         }
+    }
+
+    static func resume(_ homes: [String: DisplacedHome]) {
+        displacedHomes.merge(homes) { current, _ in current }
     }
 
     // The requested display is a stale snapshot of a monitor that `NSScreen.screens` no longer reports (the lid opening with
@@ -58,7 +76,7 @@ enum DisplayRecovery {
         // MonitorInfo, and layout reads visibleRect from that cache, so refresh it whenever anything differs
         return pointToMonitor.count != infos.count || infos.contains { info in
             guard let cached = pointToMonitor[info.rect.topLeftCorner]?.info else { return true }
-            return cached.rect != info.rect || cached.visibleRect != info.visibleRect || cached.name != info.name ||
+            return cached.displayID != info.displayID || cached.rect != info.rect || cached.visibleRect != info.visibleRect || cached.name != info.name ||
                 cached.isMain != info.isMain || cached.monitorAppKitNsScreenScreensId != info.monitorAppKitNsScreenScreensId
         }
     }
@@ -77,12 +95,10 @@ enum DisplayRecovery {
 
 /// A garbage-collected workspace is gone: a new one under the same name must not follow the old one's monitor
 @MainActor func forgetDisplacedWorkspace(named name: String) {
-    workspaceNameToHomeMonitorPoint[name] = nil
-    homeMonitorPointToVisibleWorkspaceName = homeMonitorPointToVisibleWorkspaceName.filter { $0.value != name }
+    displacedHomes[name] = nil
 }
 
 @MainActor func forgetDisplacedWorkspacesForTests() {
     check(isUnitTest)
-    workspaceNameToHomeMonitorPoint = [:]
-    homeMonitorPointToVisibleWorkspaceName = [:]
+    displacedHomes = [:]
 }

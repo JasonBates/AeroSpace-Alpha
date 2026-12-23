@@ -184,7 +184,7 @@ final class DisplayStressTest: XCTestCase {
                 gcMonitors()
             }
             XCTAssertTrue(globalFocus.windowOrNil === left)
-            XCTAssertNil(workspaceNameToHomeMonitorPoint[workspace.name])
+            XCTAssertNil(displacedHomes[workspace.name]?.point)
             try await day.assertFrames([left, right], equalTo: original)
         }
         day.report("portrait-wake-cancel-resize")

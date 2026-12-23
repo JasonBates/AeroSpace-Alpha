@@ -4,10 +4,15 @@ import Common
 @MainActor private var pointToMonitor: [Point: Monitor] = [:]
 
 final class Monitor: TreeNode, NonLeafTreeNodeObject {
-    fileprivate var _info: MonitorInfo
+    // Capture while the display is still connected. Its ID may stop resolving on disconnect.
+    private(set) var displayUUID: String?
+    fileprivate var _info: MonitorInfo {
+        didSet { displayUUID = _info.displayUUID }
+    }
     var info: MonitorInfo { _info }
 
     @MainActor fileprivate init(_ info: MonitorInfo) {
+        self.displayUUID = info.displayUUID
         self._info = info
         super.init(parent: NilTreeNode.instance, adaptiveWeight: 0, index: 0)
     }
@@ -32,6 +37,26 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
 
     var oldPointToMonitor = pointToMonitor
     pointToMonitor = [:]
+
+    // Match surviving screens first, even if the main display changed and
+    // another monitor now occupies its former origin.
+    var newMonitors: [Monitor] = []
+    let newIDs = newMonitorPoints.compactMapValues { $0.displayUUID }
+    let oldIDs = oldPointToMonitor.compactMapValues { $0.displayUUID }
+    for (point, uuid) in newIDs {
+        guard newIDs.values.count(where: { $0 == uuid }) == 1 else { continue }
+        if let oldPoint = oldIDs.filter({ $0.value == uuid }).keys.singleOrNil() {
+            let old = oldPointToMonitor.removeValue(forKey: oldPoint).orDie()
+            old._info = newMonitorPoints.removeValue(forKey: point).orDie()
+            pointToMonitor[point] = old
+        } else if !oldIDs.values.contains(uuid), oldPointToMonitor[point]?.displayUUID != nil || oldPointToMonitor[point] == nil {
+            // A replacement can arrive in the same refresh, even at the old
+            // corner. Leave its predecessor for the displacement pass below.
+            let monitor = Monitor(newMonitorPoints.removeValue(forKey: point).orDie())
+            newMonitors.append(monitor)
+            pointToMonitor[point] = monitor
+        }
+    }
 
     var newPointToClosestOldPoint = [Point: Point]()
     var oldPointToClosestNewPoint = [Point: Point]()
@@ -69,7 +94,7 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
                      .window,
                      .workspace: illegalChildParentRelation(child: child, parent: monitor)
                 case .workspacesContainer(let it):
-                    DisplayRecovery.displace(it, from: monitor.info.rect.topLeftCorner, to: mainMonitor)
+                    DisplayRecovery.displace(it, from: monitor, to: mainMonitor)
             }
         }
     }
@@ -80,7 +105,6 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
     }
 
     var i = monitors.count
-    var newMonitors: [Monitor] = []
     while let monitorInfo = monitorInfos.getOrNil(atIndex: i) {
         let monitor = Monitor(monitorInfo)
         monitors.append(monitor)

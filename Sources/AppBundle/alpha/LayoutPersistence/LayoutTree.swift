@@ -27,6 +27,7 @@ import Common
             topLeftY: corner.y,
             visibleWorkspace: container.getVisibleWorkspaceOrCreate(parent: monitor).name,
             workspaces: workspaces,
+            displayUUID: monitor.displayUUID,
         )
     })
 }
@@ -34,6 +35,7 @@ import Common
 extension PersistedWorkspace {
     @MainActor fileprivate init(_ workspace: Workspace) {
         name = workspace.name
+        displacedHome = displacedHomes[workspace.name]
         root = PersistedContainer(workspace.rootTilingContainer)
         floating = workspace.floatingWindows.compactMap(PersistedWindow.init)
         let parkedWindows = workspace.macOsNativeHiddenAppsWindowsContainer.children +
@@ -106,19 +108,38 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
     // two, and the focus then falls back to the workspace alone. Focus the window again once it is in place
     let focusedWindow = globalFocus.windowOrNil
     let restoredWindows = present.values.map(ObjectIdentifier.init).toSet()
-    let monitorByCorner = globalUnsortedMonitorInfos.grouped { $0.rect.topLeftCorner }
+    let monitors = Monitor.all
+    var pendingHomes: [String: DisplacedHome] = [:]
+    var returning: [(WorkspacesContainer, Workspace)] = []
     // A window's parent is a weak reference. The replaced roots must outlive the loop: windows still bound to
     // them belong to workspaces restored later, or are tiled again below
     var replacedRoots: [TilingContainer] = []
     defer { withExtendedLifetime(replacedRoots) {} }
 
     for monitor in layout.monitors {
-        let monitorInfo = monitorByCorner[Point(x: monitor.topLeftX, y: monitor.topLeftY)]?.singleOrNil()
+        let point = Point(x: monitor.topLeftX, y: monitor.topLeftY)
+        let monitorInfo = DisplayRecovery.matchingMonitor(uuid: monitor.displayUUID, point: point, among: monitors)?.info
         var restoredOnMonitor = false
+        var visibleReturned = false
         for saved in monitor.workspaces where saved.allWindowIds.contains(where: { present[$0] != nil }) {
-            restoredOnMonitor = true
             let workspace = Workspace.get(byName: saved.name)
-            _ = monitorInfo?.bindWorkspace(workspace)
+            if let home = saved.displacedHome,
+               let original = DisplayRecovery.matchingMonitor(uuid: home.displayUUID, point: home.point, among: monitors)
+            {
+                if saved.name == monitor.visibleWorkspace { visibleReturned = true }
+                let container = original.getWorkspacesContainerOrCreate()
+                if container.bindWorkspace(workspace), home.wasVisible { returning.append((container, workspace)) }
+            } else {
+                restoredOnMonitor = true
+                _ = monitorInfo?.bindWorkspace(workspace)
+                if let home = saved.displacedHome {
+                    pendingHomes[saved.name] = home
+                } else if monitorInfo == nil, let uuid = monitor.displayUUID {
+                    pendingHomes[saved.name] = DisplacedHome(
+                        displayUUID: uuid, topLeftX: point.x, topLeftY: point.y, wasVisible: saved.name == monitor.visibleWorkspace,
+                    )
+                }
+            }
 
             // Tiled windows that were not in the tree when it was saved: parked ones, and ones parked now
             var tileLast: [Window] = []
@@ -158,9 +179,12 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
                 _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
             }
         }
-        if restoredOnMonitor {
+        if restoredOnMonitor, !visibleReturned {
             _ = monitorInfo?.setVisibleWorkspace(Workspace.get(byName: monitor.visibleWorkspace))
         }
+    }
+    for (container, workspace) in returning where workspace.parent === container {
+        container.showBoundWorkspace(workspace)
     }
     // A deferred window may already have arrived in the startup enumeration.
     for (id, placement) in layout.deferred ?? [:] where placements[id] == nil {
@@ -169,6 +193,7 @@ func applyPersistedLayout(_ layout: PersistedLayout, to windows: [Window]) async
     if let focusedWindow, restoredWindows.contains(ObjectIdentifier(focusedWindow)) {
         _ = focusedWindow.focusWindow()
     }
+    DisplayRecovery.resume(pendingHomes)
     return present.keys.toSet()
 }
 

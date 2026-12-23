@@ -25,6 +25,7 @@ struct PersistedMonitor: Codable, Equatable, Sendable {
     var topLeftY: Double
     var visibleWorkspace: String
     var workspaces: [PersistedWorkspace]
+    var displayUUID: String?
 }
 
 struct PersistedWorkspace: Codable, Equatable, Sendable {
@@ -34,6 +35,7 @@ struct PersistedWorkspace: Codable, Equatable, Sendable {
     /// Windows of hidden apps and macOS native fullscreen windows. They sit outside the tiling tree while in that
     /// state, so they keep their workspace, floating state and width adjustment, but lose their tile
     var parked: [PersistedParkedWindow]
+    var displacedHome: DisplacedHome?
 
     var allWindowIds: [PersistedWindowIdentity] { root.allWindows.map(\.id) + floating.map(\.id) + parked.map(\.id) }
 }

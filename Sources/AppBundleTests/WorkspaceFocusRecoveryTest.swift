@@ -53,13 +53,13 @@ final class WorkspaceFocusRecoveryTest: XCTestCase {
         XCTAssertTrue(globalFocus.windowOrNil === window)
         XCTAssertTrue(main.visibleWorkspace === workspace)
         XCTAssertTrue(sibling.focusWindow())
-        XCTAssertEqual(workspaceNameToHomeMonitorPoint[workspace.name], displays[0].rect.topLeftCorner)
+        XCTAssertEqual(displacedHomes[workspace.name]?.point, displays[0].rect.topLeftCorner)
 
         setMonitorInfosForTests(displays)
         XCTAssertTrue(globalFocus.windowOrNil === sibling)
         XCTAssertTrue(displays[0].visibleWorkspace === workspace)
         XCTAssertTrue(main.visibleWorkspace === original)
-        XCTAssertNil(workspaceNameToHomeMonitorPoint[workspace.name])
+        XCTAssertNil(displacedHomes[workspace.name]?.point)
     }
 
     func testSelectingHiddenFocusedWorkspaceRepairsVisibility() async {

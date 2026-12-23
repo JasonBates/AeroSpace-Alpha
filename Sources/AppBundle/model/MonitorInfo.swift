@@ -4,6 +4,7 @@ import Common
 private struct MonitorInfoImpl {
     let monitorAppKitNsScreenScreensId: Int
     let name: String
+    let displayID: CGDirectDisplayID?
     let rect: Rect
     let visibleRect: Rect
     let isMain: Bool
@@ -19,6 +20,8 @@ protocol MonitorInfo: AeroAny {
     /// The index in NSScreen.screens array. 1-based index
     var monitorAppKitNsScreenScreensId: Int { get }
     var name: String { get }
+    var displayID: CGDirectDisplayID? { get }
+    var displayUUID: String? { get }
     var rect: Rect { get }
     var visibleRect: Rect { get }
     var width: CGFloat { get }
@@ -26,7 +29,20 @@ protocol MonitorInfo: AeroAny {
     var isMain: Bool { get }
 }
 
+extension MonitorInfo {
+    var displayID: CGDirectDisplayID? { nil }
+
+    // Resolve only when the monitor tree changes. An NSScreen index can be
+    // reassigned during hotplug and identical displays can share a name.
+    var displayUUID: String? {
+        guard let displayID,
+              let uuid = unsafe CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+}
+
 final class LazyMonitorInfo: MonitorInfo {
+    var displayID: CGDirectDisplayID? { screen.directDisplayID }
     private let screen: NSScreen
     let monitorAppKitNsScreenScreensId: Int
     let name: String
@@ -59,10 +75,15 @@ final class LazyMonitorInfo: MonitorInfo {
 // 2. It's inaccurate because NSScreen.main doesn't work correctly from NSWorkspace.didActivateApplicationNotification &
 //    kAXFocusedWindowChangedNotification callbacks.
 extension NSScreen {
+    fileprivate var directDisplayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
     fileprivate func toMonitorInfo(monitorAppKitNsScreenScreensId: Int) -> MonitorInfo {
         MonitorInfoImpl(
             monitorAppKitNsScreenScreensId: monitorAppKitNsScreenScreensId,
             name: localizedName,
+            displayID: directDisplayID,
             rect: rect,
             visibleRect: visibleRect,
             isMain: isMainScreen,
@@ -89,6 +110,7 @@ private let testMonitorInfoRect = Rect(topLeftX: 0, topLeftY: 0, width: 1920, he
 private let testMonitorInfo = MonitorInfoImpl(
     monitorAppKitNsScreenScreensId: 1,
     name: "Test Monitor",
+    displayID: nil,
     rect: testMonitorInfoRect,
     visibleRect: testMonitorInfoRect,
     isMain: true,
