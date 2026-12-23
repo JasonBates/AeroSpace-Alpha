@@ -43,7 +43,7 @@ When the same app has windows on two monitors, macOS can give keyboard focus to 
 - Hidden windows on a middle monitor no longer flicker back into view, see [below](#hidden-windows-stay-hidden).
 - Reconfiguring displays, plugging in or waking, no longer crashes AeroSpace ([#2232](https://github.com/nikitabobko/AeroSpace/pull/2232)).
 - A monitor that macOS has already dropped, as when the lid closes with external displays attached or every display is briefly off, no longer crashes AeroSpace in an endless retry; it borrows the nearest monitor until the next refresh. Fix from [AeroSpace-edge](https://github.com/vitorebatista/AeroSpace-edge) ([PR #64](https://github.com/vitorebatista/AeroSpace-edge/pull/64)).
-- When a monitor drops out and comes back, after sleep, a cable glitch or the lid reopening, its workspaces go back to it and it shows the workspace it showed before. Upstream now leaves them on the main monitor and gives the returning one an empty workspace.
+- When a monitor reconnects, its workspaces return unless you moved them elsewhere. Starting with 2.4, Alpha uses the display identifier macOS provides, so a change in screen position needn’t break the match. Older saves and screens without an identifier use the top-left corner as a fallback.
 - Tiles follow a Dock or resolution change on a monitor that kept its position; upstream re-reads monitor geometry only when a monitor is added or removed.
 - Closing or opening the lid, plugging a monitor in or out, or waking the Mac re-tiles straight away, and once more when macOS has settled. Upstream notices the new screens only at the next unrelated event, often a click, so the tiles can keep in-between sizes until then.
 - A cancelled focus request cannot steal focus from a newer one ([#2299](https://github.com/nikitabobko/AeroSpace/pull/2299)).
@@ -100,7 +100,7 @@ Together with `on-window-detected` a rule can open a window floating, sized and 
 
 AeroSpace parks the windows of invisible workspaces in a bottom corner of their monitor. When a monitor sits between two others, both of its bottom corners touch a neighbour, macOS pulls the parked window back onto that neighbour, and it flickers at the edge of the screen. Such a monitor now parks hidden windows in the nearest clean outer corner of another monitor.
 
-Parked windows also stop costing GPU time. A parked window keeps a one-point sliver on screen, so macOS reports it as visible and browsers, Electron apps and games keep rendering it at full rate; one Firefox page on a hidden workspace was measured at a third of a core ([discussion #2323](https://github.com/nikitabobko/AeroSpace/discussions/2323)). Alpha covers each parking corner with a one-point opaque strip, so parked windows count as occluded and the apps throttle themselves. `hidden-windows-occlusion-cover = false` turns it off.
+A parked window can leave a one-point sliver on screen. macOS can then report it as visible, so a browser may keep rendering a page in the background ([discussion #2323](https://github.com/nikitabobko/AeroSpace/discussions/2323)). Alpha covers each parking corner with a one-point opaque strip. Apps that respond to being covered can draw less often. The savings depend on the app. Set `hidden-windows-occlusion-cover = false` to turn this off.
 
 ## Windows stay put across a restart
 

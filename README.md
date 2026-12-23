@@ -116,7 +116,7 @@ AeroSpace is a superb project: i3-style tiling on macOS, a plain-text config, a 
 
 The bottom layer is upstream `main`. The middle layer is a set of selected upstream pull requests, adapted where needed to work together and with the current base. The top layer is what I built for a three-monitor desk and a laptop. The core project and its original design belong to upstream, and the credit for them belongs there.
 
-One rule separates the two projects. Upstream does not use private macOS APIs, and holds to that even where the public APIs cannot do the job. Alpha uses them when there is no other way: today that is the SkyLight call that makes focus land on the right window across monitors. Those pieces can never be merged upstream, which is why this build exists.
+Both projects use an undocumented macOS function to identify windows. Alpha also calls two private SkyLight functions to direct keyboard focus to a specific window across monitors. See [the fallback behaviour](#things-to-know) for what happens if a macOS update changes those functions.
 
 ## The features in more detail
 
@@ -154,7 +154,7 @@ One shortcut centres the focused window and dims the others. Press it again, cli
 
 ### Hidden windows stay hidden
 
-Windows on workspaces you are not looking at no longer flicker at the edge of a neighbouring monitor, and they stop costing GPU time: apps see them as covered and throttle themselves. [More](docs/features.md#hidden-windows-stay-hidden).
+Alpha keeps hidden windows from flickering at the edge of a neighbouring monitor. It also covers the visible sliver of each hidden window so apps can reduce drawing while off screen. [More](docs/features.md#hidden-windows-stay-hidden).
 
 ### Windows stay put across a restart
 
@@ -192,7 +192,7 @@ Release notes for published builds include [1.3](docs/releases/1.3.md), [1.2](do
 
 - **Releases are not on a schedule.** A new one appears when there is something worth shipping. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
 - **It tracks upstream.** The published 2.3 release includes upstream changes through [`a35cf196`](https://github.com/nikitabobko/AeroSpace/commit/a35cf196). The 2.4 development build includes [v0.22.2-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.2-Beta) and subsequent changes through [`1bca9751`](https://github.com/nikitabobko/AeroSpace/commit/1bca9751). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
-- **#2179 uses a private macOS API.** Upstream has chosen not to ship private APIs. Alpha calls two undocumented SkyLight functions to fix cross-monitor focus. If the symbols are missing, Alpha falls back to stock focus behaviour for the session. If a call fails, it falls back for that request only, and switches the private path off after three failures in a row; restarting AeroSpace retries it.
+- **Cross-monitor focus uses private macOS functions.** If either SkyLight function is missing, Alpha uses standard AeroSpace focus for the session. If a call fails, Alpha falls back for that request. After three consecutive failures it uses standard focus until you restart Alpha.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
 - **Building:** releases are produced by the `release-alpha` GitHub workflow, which signs, notarizes and publishes a zip for a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).
 
