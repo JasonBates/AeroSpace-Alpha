@@ -50,6 +50,7 @@ When the same app has windows on two monitors, macOS can give keyboard focus to 
 - Focus no longer flicks back to the app you just left when that app is slow to answer AeroSpace's check of which window has focus. The race is in upstream as well.
 - Closing a window keeps you on its workspace, on its previous window or, if it was the last, on the empty workspace, where keystrokes go nowhere instead of into a hidden window. macOS hands focus to some other window, often the same app's window on another workspace, and upstream follows it there: closing a browser window you had just opened takes you to the browser window you keep open elsewhere.
 - Switching workspaces on one monitor no longer silently changes the workspace on another when an app has windows on both ([#2280](https://github.com/nikitabobko/AeroSpace/pull/2280)).
+- If an app occupies another display in native macOS fullscreen, Alpha keeps your window in place when a move would put it behind that app. Exit fullscreen on the destination display and retry the move.
 - `move --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors` carries a window from the outer edge of the monitor row round to the opposite monitor ([#2319](https://github.com/nikitabobko/AeroSpace/pull/2319)).
 - `move --boundaries all-monitors-outer-frame --tile-before-monitor` gives a multi-window workspace one move to tile along the requested axis before the next move crosses to a neighboring monitor.
 

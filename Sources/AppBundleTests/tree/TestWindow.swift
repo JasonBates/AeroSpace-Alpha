@@ -6,6 +6,7 @@ final class TestWindow: Window, CustomStringConvertible {
     private var _rect: Rect?
     var nativeWindowIdForTest: UInt32?
     override var nativeWindowId: UInt32? { nativeWindowIdForTest }
+    override var onScreenFrame: Rect? { _rect }
     var isMacosFullscreenForTest = false
     var isMacosMinimizedForTest = false
     /// The app doesn't answer when asked whether the window is fullscreen or minimized

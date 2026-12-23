@@ -251,6 +251,73 @@ struct MoveCommandTest {
         assertEquals(globalFocus.windowOrNil?.windowId, 1)
     }
 
+    @Test(arguments: [
+        "move-node-to-workspace 8",
+        "move-node-to-monitor --focus-follows-window right",
+        "move --boundaries all-monitors-outer-frame right",
+    ])
+    func testMoveToDisplayOccupiedByNativeFullscreen(command: String) async {
+        let (left, right) = useTwoTestMonitors()
+        let source = Workspace.get(byName: "source")
+        let target = Workspace.get(byName: "8")
+        let other = Workspace.get(byName: "other")
+        assertTrue(left.setVisibleWorkspace(source))
+        assertTrue(right.setVisibleWorkspace(other))
+        let host = TestWindow.new(id: 3, parent: other.macOsNativeFullscreenWindowsContainer, rect: right.rect)
+        assertTrue(right.setVisibleWorkspace(target))
+        TestWindow.new(id: 1, parent: source.rootTilingContainer)
+        let moving = TestWindow.new(id: 2, parent: source.rootTilingContainer)
+        assertTrue(moving.focusWindow())
+        let wasFullscreen = command.hasPrefix("move ")
+        moving.isFullscreen = wasFullscreen
+
+        let result = await parseCommand(command).cmdOrDie.run(.defaultEnv, .emptyStdin)
+
+        assertEquals(result.exitCode.rawValue, 2)
+        #expect(result.stderr.first?.contains("macOS fullscreen") == true)
+        assertEquals(source.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        #expect(moving.isFullscreen == wasFullscreen)
+        #expect(globalFocus.windowOrNil === moving)
+        #expect(target.isEffectivelyEmpty)
+        #expect(host.parent === other.macOsNativeFullscreenWindowsContainer)
+    }
+
+    @Test func testOffScreenNativeFullscreenDoesNotBlockMove() async {
+        let (left, right) = useTwoTestMonitors()
+        let source = Workspace.get(byName: "source")
+        let target = Workspace.get(byName: "8")
+        assertTrue(left.setVisibleWorkspace(source))
+        assertTrue(right.setVisibleWorkspace(target))
+        TestWindow.new(id: 1, parent: target.macOsNativeFullscreenWindowsContainer)
+        let moving = TestWindow.new(id: 2, parent: source.rootTilingContainer)
+        assertTrue(moving.focusWindow())
+
+        let result = await parseCommand("move-node-to-workspace 8").cmdOrDie.run(.defaultEnv, .emptyStdin)
+
+        assertEquals(result.exitCode.rawValue, 0)
+        #expect(moving.nodeWorkspace === target)
+    }
+
+    @Test func testNativeFullscreenOnAnotherDisplayDoesNotBlockFloatingMove() async {
+        let monitors = useTestMonitors((0 ..< 3).map { index in
+            Rect(topLeftX: CGFloat(index) * 1920, topLeftY: 0, width: 1920, height: 1080)
+        })
+        let source = Workspace.get(byName: "source")
+        let target = Workspace.get(byName: "5")
+        let other = Workspace.get(byName: "other")
+        assertTrue(monitors[0].setVisibleWorkspace(source))
+        assertTrue(monitors[1].setVisibleWorkspace(target))
+        assertTrue(monitors[2].setVisibleWorkspace(other))
+        TestWindow.new(id: 1, parent: other.macOsNativeFullscreenWindowsContainer, rect: monitors[2].rect)
+        let moving = TestWindow.new(id: 2, parent: source.floatingWindowsContainer)
+        assertTrue(moving.focusWindow())
+
+        let result = await parseCommand("move-node-to-workspace 5").cmdOrDie.run(.defaultEnv, .emptyStdin)
+
+        assertEquals(result.exitCode.rawValue, 0)
+        #expect(moving.parent === target.floatingWindowsContainer)
+    }
+
     @Test func testWrapAroundAllMonitors_acrossTwoMonitors() async {
         let (leftMonitor, rightMonitor) = useTwoTestMonitors()
         let leftWorkspace = Workspace.get(byName: "left")

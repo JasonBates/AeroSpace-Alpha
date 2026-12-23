@@ -52,6 +52,10 @@ open class Window: TreeNode, Hashable {
 
     var nativeWindowId: UInt32? { (self as? MacWindow).flatMap { $0.macApp.nativeWindowId(of: windowId) } }
 
+    var onScreenFrame: Rect? {
+        nativeWindowId.flatMap { WindowServerWindow(id: $0, pid: app.pid).frame() }
+    }
+
     @MainActor
     init(id: OpaqueWindowId, _ app: any AbstractApp, lastFloatingSize: CGSize?, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat, index: Int) {
         self.windowId = id

@@ -3,6 +3,22 @@ import Common
 /// Only AeroSpace fullscreen is affected. A movement never requests a native macOS transition.
 @MainActor
 enum FullscreenMovement {
+    /// macOS can accept a frame on a fullscreen display but put the window on an inactive Space.
+    /// The fullscreen owner can belong to a different Alpha workspace, even a hidden one.
+    static func isBlockedByNativeFullscreen(_ window: Window, destination: Workspace, focusFollowsWindow: Bool) -> Bool {
+        guard destination.isVisible || focusFollowsWindow else { return false }
+        let display = destination.workspaceMonitorInfo.rect
+        guard window.nodeMonitorInfo?.rect != display else { return false }
+        for workspace in Workspace.all {
+            for case let container as MacosFullscreenWindowsContainer in workspace.children {
+                for case let owner as Window in container.children where owner !== window {
+                    if let frame = owner.onScreenFrame, display.contains(frame.center) { return true }
+                }
+            }
+        }
+        return false
+    }
+
     /// Left/right expresses the intent to reveal the layout even if a boundary stops the window
     /// or wrapping leads back to the same display. A rejected command preserves fullscreen.
     static func finish(_ result: BinaryExitCode, moving window: Window, direction: CardinalDirection?) -> BinaryExitCode {
