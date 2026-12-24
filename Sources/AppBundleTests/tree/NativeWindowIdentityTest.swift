@@ -13,7 +13,7 @@ final class NativeWindowIdentityTest: XCTestCase {
     private func read(
         _ statuses: [UInt32: WindowLifeStatus], after prior: NativeWindowIdentity.BeforeRead? = nil,
         read: WindowListRead = .complete, pending: Set<UInt32> = [], writes: [OpaqueWindowId] = [], locked: Bool = false,
-        mouseDownDuringRead: Bool = false, nativeTabs: Bool = true,
+        mouseDownDuringRead: Bool = false, nativeTabs: Bool = true, recentClick: Bool = false,
     ) -> MacAppRefreshResult {
         let fingerprint = AxNativeTabGroupFingerprint(axSubrole: "AXStandardWindow", hasCloseButton: true, hasFullscreenButton: true, hasMinimizeButton: true)
         let snapshot = NativeWindowIdentity.Snapshot(
@@ -22,7 +22,7 @@ final class NativeWindowIdentityTest: XCTestCase {
         )
         return identity.reconcile(
             snapshot, after: prior ?? identity.beforeRead, nativeTabs: nativeTabs, mouseDown: false,
-            locked: locked, pendingWrites: writes, cancelFrameWrite: { cancelled.append($0) },
+            locked: locked, recentClick: recentClick, pendingWrites: writes, cancelFrameWrite: { cancelled.append($0) },
         )
     }
 
@@ -86,13 +86,35 @@ final class NativeWindowIdentityTest: XCTestCase {
         read([100: .alive, 200: .invisible])
         let source = try XCTUnwrap(identity.logicalId(of: 100))
         let destination = try XCTUnwrap(identity.logicalId(of: 200))
-        TestWindow.new(id: source, parent: globalFocus.workspace.rootTilingContainer)
-        TestWindow.new(id: destination, parent: Workspace.get(byName: "other").floatingWindowsContainer)
+        let sourceWindow = TestWindow.new(id: source, parent: globalFocus.workspace.rootTilingContainer)
+        let destinationWindow = TestWindow.new(id: destination, parent: Workspace.get(byName: "other").floatingWindowsContainer)
         identity.recordFocus(200)
         XCTAssertNil(identity.beforeRead.pendingFocus)
         let result = read([100: .invisible, 200: .alive], writes: [source, destination])
         XCTAssertEqual(result.windows, [source: .invisible, destination: .alive])
         XCTAssertTrue(cancelled.isEmpty)
+        // No click: an independent window, not a merged tab. Neither moves
+        XCTAssertTrue(sourceWindow.parent === globalFocus.workspace.rootTilingContainer)
+        XCTAssertTrue(destinationWindow.parent === Workspace.get(byName: "other").floatingWindowsContainer)
+    }
+
+    /// A tab merged in from a window on another workspace (Window > Merge All Windows) kept its logical window.
+    /// Clicking it shows it in place of the hidden tab: it takes that tab's slot, so the group does not move
+    func testClickedMergedTabTakesTheHiddenTabsSlotButKeepsItsIdentity() throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        XCTAssertTrue(day.monitors[1].setVisibleWorkspace(Workspace.get(byName: "other")))
+        read([100: .alive, 200: .invisible])
+        let source = try XCTUnwrap(identity.logicalId(of: 100))
+        let destination = try XCTUnwrap(identity.logicalId(of: 200))
+        let root = globalFocus.workspace.rootTilingContainer
+        let sourceWindow = TestWindow.new(id: source, parent: root)
+        let destinationWindow = TestWindow.new(id: destination, parent: Workspace.get(byName: "other").rootTilingContainer)
+        let result = read([100: .invisible, 200: .alive], writes: [source, destination], recentClick: true)
+        XCTAssertEqual(result.windows, [source: .invisible, destination: .alive])
+        XCTAssertTrue(cancelled.isEmpty)
+        XCTAssertEqual(identity.nativeId(of: destination), 200)
+        XCTAssertTrue(destinationWindow.parent === root)
+        XCTAssertTrue(sourceWindow.parent === Workspace.get(byName: "other").rootTilingContainer)
     }
 
     func testStaleListCannotClearNewFocusAndIncompleteListCannotForgetMapping() throws {
@@ -120,5 +142,21 @@ final class NativeWindowIdentityTest: XCTestCase {
         XCTAssertEqual(result.windows.count, 2)
         XCTAssertEqual(identity.nativeId(of: source), 100)
         XCTAssertTrue(cancelled.isEmpty)
+    }
+
+    func testActualClosureAfterClickCannotSwapKnownDestination() throws {
+        let day = LifecycleScenario(monitors: lifecycleMonitors(2))
+        read([100: .alive, 200: .invisible])
+        let source = try XCTUnwrap(identity.logicalId(of: 100))
+        let destination = try XCTUnwrap(identity.logicalId(of: 200))
+        let root = globalFocus.workspace.rootTilingContainer
+        let side = day.monitors[1].visibleWorkspace.rootTilingContainer
+        let old = TestWindow.new(id: source, parent: root)
+        let next = TestWindow.new(id: destination, parent: side)
+        let result = read([200: .alive], writes: [source, destination], recentClick: true)
+        XCTAssertEqual(result.windows, [destination: .alive])
+        XCTAssertEqual(cancelled, [source])
+        XCTAssertTrue(old.parent === root)
+        XCTAssertTrue(next.parent === side)
     }
 }

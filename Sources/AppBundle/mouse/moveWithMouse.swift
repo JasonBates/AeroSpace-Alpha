@@ -60,6 +60,17 @@ private func moveFloatingWindow(_ window: Window) async throws {
     try await window.bindFloatingWindowToMonitorUnderCenter()
 }
 
+enum TabPlacement {
+    case shown
+    case dropped(Rect)
+
+    @MainActor func target(at center: Point) -> Workspace? {
+        guard let monitor = globalUnsortedMonitorInfos.first(where: { $0.rect.contains(center) }) else { return nil }
+        if case .dropped(let expected) = self, expected != monitor.rect { return nil }
+        return monitor.visibleWorkspace
+    }
+}
+
 extension Window {
     /// Binds a floating window to the visible workspace of the monitor its centre is on
     @MainActor
@@ -74,6 +85,66 @@ extension Window {
                 return true
             }
         }
+    }
+
+    /// Binds the window to the visible workspace of the monitor macOS shows it on. For windows macOS moved by
+    /// itself, e.g. a tab dragged out of its window or into another one (WindowsChangedByPress)
+    @MainActor
+    func bindToMonitorWhereShown(_ placement: TabPlacement = .shown) async throws {
+        guard let parent, parent is TilingContainer || parent is FloatingWindowsContainer, let workspace = nodeWorkspace else { return }
+        guard workspace.isVisible, !isHiddenInCorner, !isAwaitingOnWindowDetected, !isFullscreen else { return }
+        let generation = nativeGeometryGeneration
+        let revision = frameWriteRevision
+        let gesture = tabPress?.id
+        guard let center = try await getCenter(.cancellable) else { return }
+        try checkCancellation(.cancellable)
+        guard nativeGeometryGeneration == generation, revision == frameWriteRevision, self.parent === parent,
+              nodeWorkspace === workspace, workspace.isVisible, !isHiddenInCorner,
+              gesture == tabPress?.id else { return }
+        // Windows of hidden workspaces are parked in a corner, with their centre off every screen
+        guard let targetWorkspace = placement.target(at: center), targetWorkspace != workspace else { return }
+        let wasFocused = globalFocus.windowOrNil === self
+        FullscreenMovement.arrive(in: targetWorkspace) {
+            if parent is FloatingWindowsContainer {
+                bindAsFloatingWindow(to: targetWorkspace)
+            } else {
+                bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            }
+            return true
+        }
+        if wasFocused { _ = focusWindow() }
+    }
+}
+
+/// An app can still be animating a dropped tab when layout writes its tile. The animation ends elsewhere, and layout
+/// then skips the tile because its target has not changed. Look again once the animation has had time to end.
+@MainActor
+func checkTileAfterTabDrop(_ windowId: OpaqueWindowId) {
+    if isUnitTest { return }
+    Task.startUnstructured { @MainActor in
+        for delay in [Duration.milliseconds(600), .milliseconds(900)] {
+            try await Task.sleep(for: delay)
+            guard RunSessionGuard.isServerEnabled != nil, !isLeftMouseButtonDown, let window = Window.get(byId: windowId) else { return }
+            if try await window.forgetTileIfMovedAway() {
+                scheduleCancellableCompleteRefreshSession(.ax("tabDropSettled"))
+            }
+        }
+    }
+}
+
+extension Window {
+    /// Compares only the position: an app may refuse a tile's size.
+    @MainActor
+    func forgetTileIfMovedAway() async throws -> Bool {
+        guard let applied = lastAppliedLayoutPhysicalRect, parent is TilingContainer, lifeStatus == .alive,
+              !isHiddenInCorner, windowId != currentlyManipulatedWithMouseWindowId else { return false }
+        let generation = nativeGeometryGeneration
+        let revision = frameWriteRevision
+        guard let shown = try await getAxRect(.cancellable) else { return false }
+        guard nativeGeometryGeneration == generation, frameWriteRevision == revision, lastAppliedLayoutPhysicalRect == applied,
+              abs(shown.topLeftX - applied.topLeftX) > 1 || abs(shown.topLeftY - applied.topLeftY) > 1 else { return false }
+        lastAppliedLayoutPhysicalRect = nil
+        return true
     }
 }
 

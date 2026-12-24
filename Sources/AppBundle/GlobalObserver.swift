@@ -88,10 +88,11 @@ enum GlobalObserver {
     /// mouse-down: by mouse-up a window being minimized may already have animated away from under the cursor
     @MainActor private static var mouseDownWasOnDesktop = false
 
-    @MainActor private static func isDesktop(at point: Point) -> Bool {
+    /// The app that owns the frontmost window or Dock at the point. nil on the desktop
+    @MainActor private static func windowOwner(at point: Point) -> pid_t? {
         let options = CGWindowListOption(arrayLiteral: .optionOnScreenOnly, .excludeDesktopElements)
-        guard let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return true }
-        return !infos.contains { info in
+        guard let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let hit = infos.first { info in
             guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != myPid,
                   ((info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0,
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
@@ -101,6 +102,7 @@ enum GlobalObserver {
             else { return false }
             return bounds.contains(point.asCGPoint)
         }
+        return (hit?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
     }
 
     @MainActor
@@ -117,9 +119,11 @@ enum GlobalObserver {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { @MainActor _ in
+            let clicked = windowOwner(at: mouseLocation)
+            tabPress = TabPress(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, clicked: clicked, start: mouseLocation)
             workspaceFocusHold = nil // A click is a request, not fallout of a close
             MouseDragTarget.beginGesture()
-            mouseDownWasOnDesktop = isDesktop(at: mouseLocation)
+            mouseDownWasOnDesktop = clicked == nil
             FocusOverlays.shared.startTracking()
             if FocusMode.shared.stopIfClickedOutside(at: mouseLocation) {
                 scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseDown)
@@ -127,6 +131,7 @@ enum GlobalObserver {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { @MainActor _ in
+            tabPress?.release(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, at: mouseLocation)
             // A drag may have started before AeroSpace was disabled.
             FocusOverlays.shared.stopTracking()
             guard let token: RunSessionGuard = .isServerEnabled else { return }

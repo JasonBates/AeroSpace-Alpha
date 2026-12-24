@@ -10,6 +10,7 @@ struct InitialWindowRegistration {
     private let nativeIdBeforeReads: UInt32?
     private let launchToken: UUID?
     private let fallbackWorkspace: Workspace
+    private let possibleDropCenter: Point?
     private let reads: InitialWindowRegistrationReads
     let floatingSize: CGSize?
 
@@ -22,6 +23,7 @@ struct InitialWindowRegistration {
         let fallbackWorkspace = isStartup
             ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
             : globalFocus.workspace
+        self.possibleDropCenter = isStartup || launchToken != nil ? nil : rect?.center
         let windowLevel = try await macApp.getWindowLevel(windowId, .cancellable)
         guard case .res(let reads) = try await readForInitialWindowRegistration(
             hasLaunchRequest: launchToken != nil,
@@ -45,6 +47,10 @@ struct InitialWindowRegistration {
         guard isInitialWindowRegistrationCurrent(nativeIdBeforeReads: nativeIdBeforeReads, nativeIdAfterReads: macApp.nativeWindowId(of: windowId)) else {
             return nil
         }
+        // A newer gesture or a delayed AX response can invalidate the original drop.
+        let dropWorkspace = possibleDropCenter.flatMap { macApp.placementForTab(windowId)?.target(at: $0) }
+        if let nativeIdBeforeReads { macApp.finishTabPlacement(nativeIdBeforeReads) }
+        if dropWorkspace != nil { checkTileAfterTabDrop(windowId) }
         let snapshot = macApp.launchPlacementSnapshot
         let observation = launchWindowProcessIdentity(macApp.nsApp).map { identity in
             LaunchWindowObservation(
@@ -62,7 +68,7 @@ struct InitialWindowRegistration {
         }
         return initialWindowBindingData(
             windowType: reads.windowType,
-            fallbackWorkspace: fallbackWorkspace,
+            fallbackWorkspace: dropWorkspace ?? fallbackWorkspace,
             placement: launchPlacement,
             bundleId: macApp.rawAppBundleId ?? "",
             token: launchToken,

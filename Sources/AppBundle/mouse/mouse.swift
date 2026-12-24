@@ -4,6 +4,45 @@ import Common
 @MainActor var currentlyManipulatedWithMouseWindowId: OpaqueWindowId? = nil
 var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
 
+/// A click in another application must not authorize a tab slot swap.
+@MainActor var tabPress: TabPress?
+
+struct TabPress {
+    /// The active app. Its menu items, such as Merge All Windows, aren't in one of its windows
+    let pid: pid_t?
+    /// The app whose window was pressed. A press on an inactive app's tab also switches it
+    var clicked: pid_t? = nil
+    let start: Point
+    let id = ContinuousClock.now
+    private(set) var end: Point?
+    private(set) var released: ContinuousClock.Instant?
+
+    mutating func release(pid: pid_t?, at point: Point, now: ContinuousClock.Instant = .now) {
+        guard belongs(to: pid) else { return }
+        released = now
+        end = point
+    }
+
+    func isRecent(in pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
+        guard belongs(to: pid), let released else { return false }
+        return now < released.advanced(by: .seconds(2))
+    }
+
+    private func belongs(to pid: pid_t?) -> Bool { self.pid == pid || (clicked != nil && clicked == pid) }
+
+    /// The display a drag ended on
+    @MainActor var dropDisplay: Rect? {
+        guard let end else { return nil }
+        let displays = globalUnsortedMonitorInfos
+        guard let from = displays.first(where: { $0.rect.contains(start) }),
+              let to = displays.first(where: { $0.rect.contains(end) }) else { return nil }
+        // A tab merged from another display can be torn off without leaving the group's display. A click that
+        // barely moved isn't a drag, and must not place a window that opens after it.
+        let dragged = abs(end.x - start.x) > 40 || abs(end.y - start.y) > 40
+        return dragged || from.rect != to.rect ? to.rect : nil
+    }
+}
+
 /// An AX event can outlive the gesture, its native tab, or the workspace it belonged to.
 @MainActor
 struct MouseDragTarget {

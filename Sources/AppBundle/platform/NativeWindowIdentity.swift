@@ -19,6 +19,8 @@ final class NativeWindowIdentity {
         let fingerprints: [UInt32: AxNativeTabGroupFingerprint]
         let fingerprintPending: Set<UInt32>
         let mouseDownDuringRead: Bool
+        /// The listed windows. nil when the list could not be read
+        var enumerated: Set<UInt32>? = nil
     }
 
     private var mapping = BiDictionary<OpaqueWindowId, UInt32>()
@@ -49,9 +51,14 @@ final class NativeWindowIdentity {
 
     /// Apply the swap before publishing a new logical ID. A known destination can be
     /// a different window focused after Cmd-W and must never absorb the source.
+    ///
+    /// recentClick: the left button was pressed or released moments ago. A known destination shown in place of a
+    /// hidden tab right after a click is a tab merged in from another window (Window > Merge All Windows, a tab
+    /// dragged into the group) being clicked: it keeps its logical window, but takes the hidden tab's tree slot,
+    /// so the group, one window on screen, does not move. Without a click (Cmd-W) both windows stay where they are.
     @MainActor func reconcile(
         _ snapshot: Snapshot, after prior: BeforeRead,
-        nativeTabs: Bool, mouseDown: Bool, locked: Bool,
+        nativeTabs: Bool, mouseDown: Bool, locked: Bool, recentClick: Bool = false,
         pendingWrites: some Sequence<OpaqueWindowId>,
         cancelFrameWrite: (OpaqueWindowId) -> Void,
     ) -> MacAppRefreshResult {
@@ -65,6 +72,7 @@ final class NativeWindowIdentity {
                 statuses[id] = prior.statuses[id] ?? .invisible
             }
         }
+        var shownKnownTab: (shown: Window, hidden: Window)?
         let candidate = enumeration.record(
             &statuses,
             pendingAtStart: prior.pendingFocus,
@@ -76,7 +84,13 @@ final class NativeWindowIdentity {
             guard !locked, nativeTabFingerprintsMatch(snapshot.fingerprints[background], snapshot.fingerprints[frontmost]) else { return false }
             let source = mapping.backward[background].flatMap { Window.get(byId: $0) }
             let destination = mapping.backward[frontmost].flatMap { Window.get(byId: $0) }
+            if let source, let destination { shownKnownTab = (destination, source) }
             return canRemapNativeTabWindow(source: source, destination: destination)
+        }
+        if candidate == nil, enumeration.pendingFocus == nil, recentClick, let shownKnownTab,
+           canConcludeNativeTabSwap(incomplete: snapshot.read != .complete, hasFingerprintPendingWindows: !snapshot.fingerprintPending.isEmpty)
+        {
+            swapIntoShownTabSlot(shown: shownKnownTab.shown, hidden: shownKnownTab.hidden)
         }
         if let candidate {
             let logical = getOrRegister(candidate.background)
