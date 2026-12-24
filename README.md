@@ -197,6 +197,8 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
+[AeroSpace Alpha 2.5.1](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.1) fixes a crash when a display is unplugged while workspaces are pinned to monitors. [Read the 2.5.1 release notes](docs/releases/2.5.1.md).
+
 [AeroSpace Alpha 2.5](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5) keeps native macOS tab groups on their own monitor when you click, tear off or join tabs, and adds a Homebrew install. [Read the 2.5 release notes](docs/releases/2.5.md).
 
 [AeroSpace Alpha 2.4](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.4) improves keyboard focus across displays, remembers where workspaces belong when a monitor reconnects and skips unnecessary redraws in Focus Mode. You can also set a different border width on each display. [Read the 2.4 release notes](docs/releases/2.4.md).
