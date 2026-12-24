@@ -17,6 +17,12 @@ on:
         required: true
         type: boolean
         default: true
+      runner:
+        description: 'GitHub Mac to build on. Try another if the job is cancelled without starting'
+        required: true
+        type: choice
+        default: xcode-27
+        options: [xcode-27, macos-26, macos-15]
 
 permissions:
   contents: write
@@ -27,9 +33,9 @@ env:
 jobs:
   release:
     name: release-alpha
-    # xcode-27, not macos-26: in December 2026 GitHub cancelled 17 release attempts in a row for want of a
-    # macos-26 runner, while xcode-27 runners kept starting. build.yml builds the release configuration on both.
-    runs-on: xcode-27
+    # Which Macs GitHub can supply changes from week to week. In December 2026 it cancelled 17 attempts in a row
+    # for want of a macos-26 runner, then nine for want of xcode-27. macos-15 and macos-26 build with Xcode 26.
+    runs-on: ${{ inputs.runner }}
     steps:
       - name: Validate version
         env:
