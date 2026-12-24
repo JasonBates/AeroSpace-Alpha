@@ -33,8 +33,7 @@ can have identical attributes. A click within the same app followed by a close
 can still resemble a swap if macOS reports the source as temporarily invisible
 before it confirms destruction. The two-second gesture window is a heuristic.
 Mixed floating and tiled groups deliberately skip the slot swap. Keyboard-only
-switching has no click evidence. A drop may also be missed when Finder was in
-the background at mouse-down.
+switching has no click evidence.
 
 ## Live validation, 24 December 2026
 
@@ -48,7 +47,12 @@ tabs were clicked. The experiment kept it in place. Testing also found, and
 - a dropped tab left out of its tile when Finder's drop animation ended after
   Alpha's frame write;
 - a merged tab torn off on the group's own display, which returned to the
-  display it came from.
+  display it came from;
+- a tab clicked while another app was active, because the click was credited to
+  the app that had been active.
+
+The final build passed 21 scenarios and eight random sequences of up to 60
+actions.
 
 Finder sometimes ends a simulated drag early and places the window near its
 start, with Alpha disabled too. Compare Alpha with where the app placed the
