@@ -188,7 +188,7 @@ func swapIntoShownTabSlot(shown: Window, hidden: Window) -> Bool {
           !shown.isHiddenInCorner, !hidden.isHiddenInCorner,
           !shown.isAwaitingOnWindowDetected, !hidden.isAwaitingOnWindowDetected,
           !shown.isFullscreen, !hidden.isFullscreen else { return false }
-    swapWindows(mruDominant: shown, hidden)
+    shown.exchangePlaces(with: hidden)
     return true
 }
 

@@ -148,6 +148,25 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertFalse(swapIntoShownTabSlot(shown: elsewhere, hidden: elsewhere))
     }
 
+    func testMergedTabTakesASlotInAContainerWaitingToBeFlattened() {
+        for status in [TilingContainerLifeStatus.mustBeFlattened, .deadOrInvisible] {
+            let root = Workspace.get(byName: "\(name)-\(status)").rootTilingContainer
+            XCTAssertTrue(Workspace.get(byName: "\(name)-\(status)").focusWorkspace())
+            let shown = TestWindow.new(id: status == .mustBeFlattened ? 11 : 21, parent: root, adaptiveWeight: 2)
+            let nested = TilingContainer.newVTiles(parent: root, adaptiveWeight: 1)
+            let hidden = TestWindow.new(id: status == .mustBeFlattened ? 12 : 22, parent: nested, adaptiveWeight: 3)
+            nested.lifeStatus = status
+            XCTAssertTrue(swapIntoShownTabSlot(shown: shown, hidden: hidden))
+            XCTAssertEqual(root.children, [hidden, nested])
+            XCTAssertEqual(nested.children, [shown])
+            XCTAssertTrue(shown.parent === nested)
+            XCTAssertTrue(hidden.parent === root)
+            XCTAssertEqual(shown.getWeight(.v), 3)
+            XCTAssertEqual(hidden.getWeight(.h), 2)
+            XCTAssertTrue(root.mostRecentWindowRecursive === shown)
+        }
+    }
+
     func testFloatingNativeTabPreservesItsParentAndFrame() {
         let workspace = Workspace.get(byName: name)
         let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer)

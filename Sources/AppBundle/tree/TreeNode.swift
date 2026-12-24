@@ -114,6 +114,24 @@ open class TreeNode: Equatable, AeroAny {
         return result
     }
 
+    /// Exchanges the places of two bound nodes. Neither place is ever empty, so unlike `bind` this also works in a
+    /// container that waits to be flattened around its only child. `self` ends up as the most recent child.
+    @MainActor
+    func exchangePlaces(with other: TreeNode) {
+        guard self !== other, let parent = _parent, let otherParent = other._parent else { return }
+        let index = parent._children.firstIndex { $0 === self } ?? dieT("Can't find child in its parent")
+        let otherIndex = otherParent._children.firstIndex { $0 === other } ?? dieT("Can't find child in its parent")
+        check(parent._mruChildren.remove(self))
+        check(otherParent._mruChildren.remove(other))
+        parent._children[index] = other
+        otherParent._children[otherIndex] = self
+        _parent = otherParent
+        other._parent = parent
+        (adaptiveWeight, other.adaptiveWeight) = (other.adaptiveWeight, adaptiveWeight)
+        other.markAsMostRecentChild()
+        markAsMostRecentChild()
+    }
+
     private func unbindIfBound(recordStacktrace: Bool) -> BindingData? {
         guard let _parent else { return nil }
 
