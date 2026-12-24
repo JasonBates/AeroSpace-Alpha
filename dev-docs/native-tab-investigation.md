@@ -36,17 +36,23 @@ Mixed floating and tiled groups deliberately skip the slot swap. Keyboard-only
 switching has no click evidence. A drop may also be missed when Finder was in
 the background at mouse-down.
 
-## Live validation before adoption
+## Live validation, 24 December 2026
 
-The automated checks simulate window lists and geometry. Repeat these in Finder
-with two and three displays, in both tiles and accordion layouts.
+A script drove Finder and TextEdit with simulated clicks and drags on three
+displays, comparing where macOS showed each window with Alpha's model after
+almost every action. Alpha 2.4 moved a merged group between displays when its
+tabs were clicked. The experiment kept it in place. Testing also found, and
+2.5 fixes:
 
-1. Merge windows from different displays, then click through every tab. Check
-   the group’s position, neighbouring tile order and whether the menu action
-   takes an extra click to settle.
-2. Tear off selected and background tabs, drop them on each display, then
-   drag them into another group. Repeat with Finder initially inactive.
-3. Switch tabs from the keyboard. Close an independent window immediately
-   after a click. Check focus and neighbouring tiles on every display.
-4. Repeat with floating and tiled windows in one group, a hidden workspace
-   and a window that has an explicit launch destination.
+- a swap into a container waiting to be flattened, which debug builds reject;
+- a dropped tab left out of its tile when Finder's drop animation ended after
+  Alpha's frame write;
+- a merged tab torn off on the group's own display, which returned to the
+  display it came from.
+
+Finder sometimes ends a simulated drag early and places the window near its
+start, with Alpha disabled too. Compare Alpha with where the app placed the
+window, not with the release point.
+
+Keyboard switching and tabs merged from a hidden workspace can still move the
+group. Neither has reliable evidence yet that both windows share one group.

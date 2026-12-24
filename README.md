@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/JasonBates/AeroSpace-Alpha/releases/latest"><strong>Download Alpha</strong></a> ·
-  <a href="docs/releases/2.4.md">What’s new in 2.4</a> ·
+  <a href="docs/releases/2.5.md">What’s new in 2.5</a> ·
   <a href="docs/quick-start.md">Quick start</a> ·
   <a href="docs/features.md">Features</a> ·
   <a href="docs/upstream-fixes.md">Included fixes</a> ·
@@ -187,6 +187,8 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
+[AeroSpace Alpha 2.5](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5) keeps native macOS tab groups on their own monitor when you click, tear off or join tabs, and adds a Homebrew install. [Read the 2.5 release notes](docs/releases/2.5.md).
+
 [AeroSpace Alpha 2.4](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.4) improves keyboard focus across displays, remembers where workspaces belong when a monitor reconnects and skips unnecessary redraws in Focus Mode. You can also set a different border width on each display. [Read the 2.4 release notes](docs/releases/2.4.md).
 
 [AeroSpace Alpha 2.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.3) returns a window restored from the Dock to the screen it left, even when its workspace is gone. It builds on 2.2, which made everyday shortcuts faster, brought windows from other displays into Focus Mode and remembers more of your layout after a restart. Read the release notes for [2.3](docs/releases/2.3.md) and [2.2](docs/releases/2.2.md).
@@ -196,7 +198,7 @@ Release notes for published builds include [1.3](docs/releases/1.3.md), [1.2](do
 ## Things to know
 
 - **Releases are not on a schedule.** A new one appears when there is something worth shipping. Discussions, issues and pull requests are open; I read them, but cannot promise a quick answer.
-- **It tracks upstream.** Alpha 2.4 includes [v0.22.2-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.2-Beta) and subsequent changes through [`1bca9751`](https://github.com/nikitabobko/AeroSpace/commit/1bca9751). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
+- **It tracks upstream.** Alpha 2.5 includes [v0.22.2-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.2-Beta) and subsequent changes through [`1bca9751`](https://github.com/nikitabobko/AeroSpace/commit/1bca9751). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
 - **Cross-monitor focus uses private macOS functions.** If either SkyLight function is missing, Alpha uses standard AeroSpace focus for the session. If a call fails, Alpha falls back for that request. After three consecutive failures it uses standard focus until you restart Alpha.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
 - **Building:** releases are produced by the `release-alpha` GitHub workflow, which signs, notarizes and publishes a zip for a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).
