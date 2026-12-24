@@ -117,6 +117,7 @@ enum GlobalObserver {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { @MainActor _ in
+            tabPress = TabPress(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, start: mouseLocation)
             workspaceFocusHold = nil // A click is a request, not fallout of a close
             MouseDragTarget.beginGesture()
             mouseDownWasOnDesktop = isDesktop(at: mouseLocation)
@@ -127,6 +128,7 @@ enum GlobalObserver {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { @MainActor _ in
+            tabPress?.release(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, at: mouseLocation)
             // A drag may have started before AeroSpace was disabled.
             FocusOverlays.shared.stopTracking()
             guard let token: RunSessionGuard = .isServerEnabled else { return }

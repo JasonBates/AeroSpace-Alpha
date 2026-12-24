@@ -4,6 +4,36 @@ import Common
 @MainActor var currentlyManipulatedWithMouseWindowId: OpaqueWindowId? = nil
 var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
 
+/// A click in another application must not authorize a tab slot swap.
+@MainActor var tabPress: TabPress?
+
+struct TabPress {
+    let pid: pid_t?
+    let start: Point
+    let id = ContinuousClock.now
+    private(set) var end: Point?
+    private(set) var released: ContinuousClock.Instant?
+
+    mutating func release(pid: pid_t?, at point: Point, now: ContinuousClock.Instant = .now) {
+        guard self.pid == pid else { return }
+        released = now
+        end = point
+    }
+
+    func isRecent(in pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
+        guard self.pid == pid, let released else { return false }
+        return now < released.advanced(by: .seconds(2))
+    }
+
+    @MainActor var dropDisplay: Rect? {
+        guard let end else { return nil }
+        let displays = globalUnsortedMonitorInfos
+        guard let from = displays.first(where: { $0.rect.contains(start) }),
+              let to = displays.first(where: { $0.rect.contains(end) }), from.rect != to.rect else { return nil }
+        return to.rect
+    }
+}
+
 /// An AX event can outlive the gesture, its native tab, or the workspace it belonged to.
 @MainActor
 struct MouseDragTarget {

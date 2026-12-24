@@ -175,6 +175,23 @@ func canRemapNativeTabWindow(source: Window?, destination: Window?) -> Bool {
     return source.isBound && (source.parent is TilingContainer || source.parent is FloatingWindowsContainer)
 }
 
+/// Gives a native tab that is shown in place of another the hidden tab's tree slot (and workspace). Both are
+/// tabs of one group, which is one window on screen, so the group stays where it was
+@MainActor
+@discardableResult
+func swapIntoShownTabSlot(shown: Window, hidden: Window) -> Bool {
+    guard shown !== hidden, shown.app === hidden.app,
+          canRemapNativeTabWindow(source: shown, destination: nil),
+          canRemapNativeTabWindow(source: hidden, destination: nil),
+          shown.isFloating == hidden.isFloating,
+          shown.nodeWorkspace?.isVisible == true, hidden.nodeWorkspace?.isVisible == true,
+          !shown.isHiddenInCorner, !hidden.isHiddenInCorner,
+          !shown.isAwaitingOnWindowDetected, !hidden.isAwaitingOnWindowDetected,
+          !shown.isFullscreen, !hidden.isFullscreen else { return false }
+    swapWindows(mruDominant: shown, hidden)
+    return true
+}
+
 func shouldRegisterFocusedWindow(lifeStatus: WindowLifeStatus?, incomplete: Bool) -> Bool {
     !incomplete && lifeStatus == .alive
 }
@@ -193,6 +210,42 @@ func remapNativeTabWindow(
     mapping.put(logicalId, frontmost)
     window?.invalidateNativeWindowGeometry()
     return logicalId
+}
+
+/// Whether a left button press changed which of an app's windows are listed: a tab clicked, dragged out of its
+/// window or into another one, or Window > Merge All Windows. macOS moves windows by itself then, possibly to
+/// another monitor, and a merged window can stay listed while it is moved into the group. A tab being dragged
+/// stops being listed until it is dropped.
+struct WindowsChangedByPress {
+    /// Listed by the last enumeration with the button up
+    private var listedBeforePress: Set<UInt32> = []
+    private var unlistedDuringPress: Set<UInt32> = []
+
+    /// Tearing off a background tab can add just one ID. Require a same-app
+    /// cross-display gesture and confirm the frame on that display before placement.
+    func possibleBackgroundDrop(_ enumerated: Set<UInt32>) -> UInt32? {
+        guard !listedBeforePress.isEmpty, listedBeforePress.isSubset(of: enumerated),
+              unlistedDuringPress.isEmpty else { return nil }
+        return enumerated.subtracting(listedBeforePress).singleOrNil()
+    }
+
+    mutating func forgetDrag() { unlistedDuringPress.removeAll() }
+
+    /// Consider only a tab that went missing during a drag or a replacement
+    /// that appeared while another disappeared. A lone open or close is ambiguous.
+    mutating func observe(enumerated: Set<UInt32>, isMouseButtonDown: Bool, hadRecentClick: Bool) -> Set<UInt32> {
+        if isMouseButtonDown {
+            unlistedDuringPress.formUnion(listedBeforePress.subtracting(enumerated))
+            return []
+        }
+        defer {
+            listedBeforePress = enumerated
+            unlistedDuringPress = []
+        }
+        let dragged = unlistedDuringPress.intersection(enumerated)
+        guard !unlistedDuringPress.isEmpty || (hadRecentClick && !listedBeforePress.isSubset(of: enumerated)) else { return [] }
+        return dragged.union(enumerated.subtracting(listedBeforePress))
+    }
 }
 
 func retainedWindowLifeStatus(previously: WindowLifeStatus?, isEnumerated: Bool, incomplete: Bool) -> WindowLifeStatus {

@@ -60,6 +60,17 @@ private func moveFloatingWindow(_ window: Window) async throws {
     try await window.bindFloatingWindowToMonitorUnderCenter()
 }
 
+enum TabPlacement {
+    case shown
+    case dropped(Rect)
+
+    @MainActor func target(at center: Point) -> Workspace? {
+        guard let monitor = globalUnsortedMonitorInfos.first(where: { $0.rect.contains(center) }) else { return nil }
+        if case .dropped(let expected) = self, expected != monitor.rect { return nil }
+        return monitor.visibleWorkspace
+    }
+}
+
 extension Window {
     /// Binds a floating window to the visible workspace of the monitor its centre is on
     @MainActor
@@ -74,6 +85,34 @@ extension Window {
                 return true
             }
         }
+    }
+
+    /// Binds the window to the visible workspace of the monitor macOS shows it on. For windows macOS moved by
+    /// itself, e.g. a tab dragged out of its window or into another one (WindowsChangedByPress)
+    @MainActor
+    func bindToMonitorWhereShown(_ placement: TabPlacement = .shown) async throws {
+        guard let parent, parent is TilingContainer || parent is FloatingWindowsContainer, let workspace = nodeWorkspace else { return }
+        guard workspace.isVisible, !isHiddenInCorner, !isAwaitingOnWindowDetected, !isFullscreen else { return }
+        let generation = nativeGeometryGeneration
+        let revision = frameWriteRevision
+        let gesture = tabPress?.id
+        guard let center = try await getCenter(.cancellable) else { return }
+        try checkCancellation(.cancellable)
+        guard nativeGeometryGeneration == generation, revision == frameWriteRevision, self.parent === parent,
+              nodeWorkspace === workspace, workspace.isVisible, !isHiddenInCorner,
+              gesture == tabPress?.id else { return }
+        // Windows of hidden workspaces are parked in a corner, with their centre off every screen
+        guard let targetWorkspace = placement.target(at: center), targetWorkspace != workspace else { return }
+        let wasFocused = globalFocus.windowOrNil === self
+        FullscreenMovement.arrive(in: targetWorkspace) {
+            if parent is FloatingWindowsContainer {
+                bindAsFloatingWindow(to: targetWorkspace)
+            } else {
+                bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            }
+            return true
+        }
+        if wasFocused { _ = focusWindow() }
     }
 }
 
