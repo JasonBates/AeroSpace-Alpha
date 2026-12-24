@@ -388,7 +388,10 @@ final class MacApp: AbstractApp {
         if !mouseDown, recentClick, let id = windowsChangedByPress.possibleBackgroundDrop(enumerated),
            let display = tabPress?.dropDisplay
         {
-            nativeIdsToPlaceWhereShown[id] = .dropped(display)
+            // A window that opened by itself during the drag must be on the display the drag ended on. A tab Alpha
+            // already tracks can only have left its group, and the app may put it elsewhere than under the pointer.
+            let isTracked = opaqueWindowId(of: id).flatMap { MacWindow.allWindowsMap[$0] } != nil
+            nativeIdsToPlaceWhereShown[id] = isTracked ? .shown : .dropped(display)
         }
         let changed = windowsChangedByPress.observe(
             enumerated: enumerated,
