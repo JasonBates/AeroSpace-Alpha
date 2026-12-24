@@ -317,6 +317,11 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertTrue(press.isRecent(in: 101, now: now))
         XCTAssertFalse(press.isRecent(in: 102, now: now))
         XCTAssertFalse(press.isRecent(in: 101, now: now.advanced(by: .seconds(2))))
+        // Pressed on an inactive app's window; that app is active by the time the button is released
+        var inactive = TabPress(pid: 101, clicked: 102, start: start)
+        inactive.release(pid: 102, at: start, now: now)
+        XCTAssertTrue(inactive.isRecent(in: 102, now: now))
+        XCTAssertFalse(inactive.isRecent(in: 103, now: now))
         let placement = TabPlacement.dropped(try XCTUnwrap(press.dropDisplay))
         XCTAssertNil(placement.target(at: start))
         XCTAssertNil(placement.target(at: Point(x: 9000, y: 400)))

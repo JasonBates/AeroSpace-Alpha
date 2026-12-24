@@ -8,22 +8,27 @@ var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
 @MainActor var tabPress: TabPress?
 
 struct TabPress {
+    /// The active app. Its menu items, such as Merge All Windows, aren't in one of its windows
     let pid: pid_t?
+    /// The app whose window was pressed. A press on an inactive app's tab also switches it
+    var clicked: pid_t? = nil
     let start: Point
     let id = ContinuousClock.now
     private(set) var end: Point?
     private(set) var released: ContinuousClock.Instant?
 
     mutating func release(pid: pid_t?, at point: Point, now: ContinuousClock.Instant = .now) {
-        guard self.pid == pid else { return }
+        guard belongs(to: pid) else { return }
         released = now
         end = point
     }
 
     func isRecent(in pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
-        guard self.pid == pid, let released else { return false }
+        guard belongs(to: pid), let released else { return false }
         return now < released.advanced(by: .seconds(2))
     }
+
+    private func belongs(to pid: pid_t?) -> Bool { self.pid == pid || (clicked != nil && clicked == pid) }
 
     /// The display a drag ended on
     @MainActor var dropDisplay: Rect? {
