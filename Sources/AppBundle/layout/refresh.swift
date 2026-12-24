@@ -285,6 +285,7 @@ func refreshModel_nonCancellable() async {
     if refreshSessionEvent?.isFocusFollowsMouse == true {
         await checkOnFocusChangedCallbacks_nonCancellable()
     } else {
+        gcMonitors() // Assign pinned workspaces to the screens that are connected now
         Workspace.garbageCollectUnusedWorkspaces()
         Workspace.forceAssignWorkspaces()
         await checkOnFocusChangedCallbacks_nonCancellable()

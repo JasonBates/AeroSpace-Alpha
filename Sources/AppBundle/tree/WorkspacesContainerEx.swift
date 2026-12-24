@@ -22,8 +22,14 @@ extension WorkspacesContainer {
         if let workspace { return workspace }
 
         let stub = getStubWorkspace(forPoint: parent.info.rect.topLeftCorner)
-        check(setVisibleWorkspace(stub))
-        return stub
+        if setVisibleWorkspace(stub) { return stub }
+        // The screens changed after this monitor was last updated, so the stub is pinned to a corner the monitor
+        // doesn't have (upstream discussion 2460). Show what is already here. The next refresh returns pinned
+        // workspaces to their monitors.
+        let fallback = mostRecentChild as? Workspace ?? getEmptyUnpinnedWorkspace()
+        if fallback.parent !== self { check(bindWorkspace(fallback)) }
+        showBoundWorkspace(fallback)
+        return fallback
     }
 
     @MainActor func bindWorkspace(_ workspace: Workspace) -> Bool {
@@ -53,7 +59,11 @@ extension WorkspacesContainer {
     if let candidate = container.mostRecentChild as? Workspace {
         return candidate
     }
-    return (1 ... Int.max).lazy
+    return getEmptyUnpinnedWorkspace()
+}
+
+@MainActor private func getEmptyUnpinnedWorkspace() -> Workspace {
+    (1 ... Int.max).lazy
         .map { Workspace.get(byName: String($0)) }
         .first { $0.isEffectivelyEmpty && !$0.isVisible && !config.persistentWorkspaces.contains($0.name) && $0.forceAssignedMonitorInfo == nil }
         .orDie("Can't create empty workspace")
