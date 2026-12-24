@@ -50,6 +50,7 @@ struct InitialWindowRegistration {
         // A newer gesture or a delayed AX response can invalidate the original drop.
         let dropWorkspace = possibleDropCenter.flatMap { macApp.placementForTab(windowId)?.target(at: $0) }
         if let nativeIdBeforeReads { macApp.finishTabPlacement(nativeIdBeforeReads) }
+        if dropWorkspace != nil { checkTileAfterTabDrop(windowId) }
         let snapshot = macApp.launchPlacementSnapshot
         let observation = launchWindowProcessIdentity(macApp.nsApp).map { identity in
             LaunchWindowObservation(

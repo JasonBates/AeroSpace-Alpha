@@ -167,6 +167,26 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         }
     }
 
+    func testTileMovedByADropAnimationIsAppliedAgain() async throws {
+        let workspace = Workspace.get(byName: name)
+        let tile = Rect(topLeftX: 10, topLeftY: 40, width: 800, height: 600)
+        let window = TestWindow.new(id: 31, parent: workspace.rootTilingContainer, rect: tile)
+        window.lastAppliedLayoutPhysicalRect = tile
+        let settled = try await window.forgetTileIfMovedAway()
+        XCTAssertFalse(settled)
+        XCTAssertEqual(window.lastAppliedLayoutPhysicalRect, tile)
+
+        // The app refused the size but kept the position
+        window.setAxFrame(tile.topLeftCorner, CGSize(width: 900, height: 600))
+        let refusedSize = try await window.forgetTileIfMovedAway()
+        XCTAssertFalse(refusedSize)
+
+        window.setAxFrame(Point(x: 447, y: 51), nil)
+        let moved = try await window.forgetTileIfMovedAway()
+        XCTAssertTrue(moved)
+        XCTAssertNil(window.lastAppliedLayoutPhysicalRect)
+    }
+
     func testFloatingNativeTabPreservesItsParentAndFrame() {
         let workspace = Workspace.get(byName: name)
         let window = TestWindow.new(id: 1, parent: workspace.floatingWindowsContainer)

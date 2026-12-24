@@ -409,6 +409,7 @@ final class MacApp: AbstractApp {
             // InitialWindowRegistration consumes the placement for a new window.
             guard let windowId = opaqueWindowId(of: nativeId), let window = MacWindow.allWindowsMap[windowId] else { continue }
             try await window.bindToMonitorWhereShown(placement)
+            checkTileAfterTabDrop(windowId)
             nativeIdsToPlaceWhereShown.removeValue(forKey: nativeId)
         }
     }

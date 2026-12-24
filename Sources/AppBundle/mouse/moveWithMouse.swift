@@ -116,6 +116,38 @@ extension Window {
     }
 }
 
+/// An app can still be animating a dropped tab when layout writes its tile. The animation ends elsewhere, and layout
+/// then skips the tile because its target has not changed. Look again once the animation has had time to end.
+@MainActor
+func checkTileAfterTabDrop(_ windowId: OpaqueWindowId) {
+    if isUnitTest { return }
+    Task.startUnstructured { @MainActor in
+        for delay in [Duration.milliseconds(600), .milliseconds(900)] {
+            try await Task.sleep(for: delay)
+            guard RunSessionGuard.isServerEnabled != nil, !isLeftMouseButtonDown, let window = Window.get(byId: windowId) else { return }
+            if try await window.forgetTileIfMovedAway() {
+                scheduleCancellableCompleteRefreshSession(.ax("tabDropSettled"))
+            }
+        }
+    }
+}
+
+extension Window {
+    /// Compares only the position: an app may refuse a tile's size.
+    @MainActor
+    func forgetTileIfMovedAway() async throws -> Bool {
+        guard let applied = lastAppliedLayoutPhysicalRect, parent is TilingContainer, lifeStatus == .alive,
+              !isHiddenInCorner, windowId != currentlyManipulatedWithMouseWindowId else { return false }
+        let generation = nativeGeometryGeneration
+        let revision = frameWriteRevision
+        guard let shown = try await getAxRect(.cancellable) else { return false }
+        guard nativeGeometryGeneration == generation, frameWriteRevision == revision, lastAppliedLayoutPhysicalRect == applied,
+              abs(shown.topLeftX - applied.topLeftX) > 1 || abs(shown.topLeftY - applied.topLeftY) > 1 else { return false }
+        lastAppliedLayoutPhysicalRect = nil
+        return true
+    }
+}
+
 @MainActor
 private func moveTilingWindow(_ window: Window) {
     noAwait {
