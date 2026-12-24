@@ -61,6 +61,16 @@ Everything else is upstream AeroSpace, and its [guide](https://nikitabobko.githu
 
 ## Download
 
+### Homebrew
+
+```sh
+brew install --cask jasonbates/tap/aerospace-alpha
+```
+
+Uninstall stock AeroSpace first (`brew uninstall --cask aerospace`), because both use the same app name and command. If Homebrew asks about trust, run `brew trust --cask jasonbates/tap/aerospace-alpha` and install again. Then launch AeroSpace and grant Accessibility access when asked. `brew upgrade --cask aerospace-alpha` updates it and quits the running copy, so open it again afterwards. The [tap](https://github.com/JasonBates/homebrew-tap) explains how each download is checked.
+
+### Manual install
+
 Each release on the [Releases page](https://github.com/JasonBates/AeroSpace-Alpha/releases/latest) is a zip with `AeroSpace.app`, the `aerospace` CLI, man pages and shell completion.
 
 1. Quit stock AeroSpace if it is running.

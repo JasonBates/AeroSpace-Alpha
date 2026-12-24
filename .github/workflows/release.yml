@@ -40,7 +40,7 @@ jobs:
           fi
           echo "VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # Check for an existing Alpha release tag.
 
@@ -119,7 +119,7 @@ jobs:
         if: ${{ failure() }}
         run: 'if test -f ./.release/xcodebuild.log; then tail -200 ./.release/xcodebuild.log; fi'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: AeroSpace-Alpha-v${{ env.VERSION }}
           path: .release/AeroSpace-Alpha-v${{ env.VERSION }}.zip
