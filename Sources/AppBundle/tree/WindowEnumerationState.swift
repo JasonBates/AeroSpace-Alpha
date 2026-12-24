@@ -222,7 +222,7 @@ struct WindowsChangedByPress {
     private var unlistedDuringPress: Set<UInt32> = []
 
     /// Tearing off a background tab can add just one ID. Require a same-app
-    /// cross-display gesture and confirm the frame on that display before placement.
+    /// drag and confirm the frame on the display it ended on before placement.
     func possibleBackgroundDrop(_ enumerated: Set<UInt32>) -> UInt32? {
         guard !listedBeforePress.isEmpty, listedBeforePress.isSubset(of: enumerated),
               unlistedDuringPress.isEmpty else { return nil }

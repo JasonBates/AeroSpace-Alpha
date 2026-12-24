@@ -309,6 +309,10 @@ final class NativeTabWindowReplacementTest: XCTestCase {
         XCTAssertNil(press.dropDisplay)
         press.release(pid: 101, at: start, now: now)
         XCTAssertNil(press.dropDisplay)
+        press.release(pid: 101, at: Point(x: 130, y: 120), now: now)
+        XCTAssertNil(press.dropDisplay) // A click whose pointer drifted
+        press.release(pid: 101, at: Point(x: 500, y: 600), now: now)
+        XCTAssertEqual(press.dropDisplay, day.monitors[1].rect) // Torn off without leaving the group's display
         press.release(pid: 101, at: end, now: now)
         XCTAssertTrue(press.isRecent(in: 101, now: now))
         XCTAssertFalse(press.isRecent(in: 102, now: now))

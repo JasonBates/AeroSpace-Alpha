@@ -25,12 +25,16 @@ struct TabPress {
         return now < released.advanced(by: .seconds(2))
     }
 
+    /// The display a drag ended on
     @MainActor var dropDisplay: Rect? {
         guard let end else { return nil }
         let displays = globalUnsortedMonitorInfos
         guard let from = displays.first(where: { $0.rect.contains(start) }),
-              let to = displays.first(where: { $0.rect.contains(end) }), from.rect != to.rect else { return nil }
-        return to.rect
+              let to = displays.first(where: { $0.rect.contains(end) }) else { return nil }
+        // A tab merged from another display can be torn off without leaving the group's display. A click that
+        // barely moved isn't a drag, and must not place a window that opens after it.
+        let dragged = abs(end.x - start.x) > 40 || abs(end.y - start.y) > 40
+        return dragged || from.rect != to.rect ? to.rect : nil
     }
 }
 
