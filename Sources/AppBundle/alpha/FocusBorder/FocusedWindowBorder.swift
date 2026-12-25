@@ -22,6 +22,7 @@ extension Config {
 @MainActor
 final class FocusedWindowBorder {
     private var panel: FocusedWindowBorderPanel?
+    private let panelCheck = BorderPanelCheck()
     private var owner: WindowServerWindow?
     private var recheck: Task<Void, Never>?
 
@@ -72,6 +73,18 @@ final class FocusedWindowBorder {
             level: level,
             scale: screen?.backingScaleFactor ?? 1,
         )
+        // AppKit can still report isVisible and accept frame changes after macOS
+        // removes the panel from every Space. Rebuild it from the latest focus.
+        panelCheck.schedule(isOnScreen: { [weak panel] in
+            guard let panel, let id = UInt32(exactly: panel.windowNumber), id != 0 else { return false }
+            return WindowServerWindow(id: id, pid: myPid).frame() != nil
+        }, recover: { [weak self, weak panel] in
+            guard let self, let panel, self.panel === panel, self.owner != nil else { return }
+            let level = panel.level
+            panel.close()
+            self.panel = nil
+            self.refresh(level: level)
+        })
     }
 
     /// WindowServer may drop a window just before or just after the AX notification.
@@ -91,6 +104,7 @@ final class FocusedWindowBorder {
 
     func hide() {
         guard owner != nil else { return }
+        panelCheck.cancel()
         recheck?.cancel()
         recheck = nil
         owner = nil
@@ -99,6 +113,50 @@ final class FocusedWindowBorder {
 
     func setLevel(_ level: NSWindow.Level) {
         if let panel, panel.level != level { panel.level = level }
+    }
+}
+
+/// Let WindowServer commit the panel before checking it. Share one check during
+/// a burst of layouts or a drag, then check once more after the last update.
+@MainActor
+final class BorderPanelCheck {
+    private var pending: Task<Void, Never>?
+    private var updated = false
+    private let delay: Duration
+
+    init(delay: Duration = .milliseconds(400)) {
+        self.delay = delay
+    }
+
+    @discardableResult
+    func schedule(isOnScreen: @escaping () -> Bool, recover: @escaping () -> Void) -> Task<Void, Never> {
+        if let pending {
+            updated = true
+            return pending
+        }
+        updated = false
+        let task = Task.startUnstructured { @MainActor [weak self, delay] in
+            repeat {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                if !isOnScreen() {
+                    // Keep the check pending through the redraw so a failed
+                    // replacement cannot start an unbounded recreation loop.
+                    recover()
+                    break
+                }
+                guard self.updated else { break }
+                self.updated = false
+            } while true
+            self?.pending = nil
+        }
+        pending = task
+        return task
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
     }
 }
 
