@@ -1,24 +1,15 @@
 name: build
 
+# Alpha is tested and released on a local Mac (docs/personal-build.md): in December 2026 GitHub often had no macOS
+# runner for hours. This checks other people's pull requests, without running their code on that Mac.
 on:
-  push:
-    branches:
-      - 'main'
-      - 'rr/**' # "rr" stands for "remote run"
-    # Markdown and images change nothing that is built or tested. docs/*.adoc is not ignored: generate.sh reads it
-    paths-ignore:
-      - '**.md'
-      - 'docs/assets/**'
   pull_request:
     branches: [ "main" ]
     paths-ignore:
       - '**.md'
       - 'docs/assets/**'
-  schedule:
-    # Weekly, to catch changes in the runner images. macOS arm64 runners are scarce, and a nightly run of an
-    # unchanged commit mostly produced jobs that were cancelled for want of a runner
-    - cron: '17 3 * * 1' # Mondays at 03:17 UTC
   workflow_dispatch: # Allows running this workflow manually from the Actions tab or via 'gh workflow run'
+
 
 # A newer push to the same branch supersedes the build of the older one, so pushes in quick succession do not queue
 # for the same scarce runners

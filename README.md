@@ -213,7 +213,7 @@ Release notes for published builds include [1.3](docs/releases/1.3.md), [1.2](do
 - **It tracks upstream.** Alpha 2.5 includes [v0.22.2-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.2-Beta) and subsequent changes through [`1bca9751`](https://github.com/nikitabobko/AeroSpace/commit/1bca9751). The [build notes](docs/personal-build.md#after-merging-upstream) describe how upstream changes are merged.
 - **Cross-monitor focus uses private macOS functions.** If either SkyLight function is missing, Alpha uses standard AeroSpace focus for the session. If a call fails, Alpha falls back for that request. After three consecutive failures it uses standard focus until you restart Alpha.
 - **The config is not backward compatible.** Stock AeroSpace rejects `single-window-width-rules` and the other new keys. Remove them before going back to a stock build.
-- **Building:** releases are produced by the `release-alpha` GitHub workflow, which signs, notarizes and publishes a zip for a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).
+- **Building:** releases are produced on my Mac by `script/release.sh`, which tests, builds, signs, notarizes and publishes a given version. Locally, `./build-personal-release.sh` produces a signed app and CLI from a clean working tree; it reads the signing identity from `~/.config/aerospace/env` (see `personal-build.env.example`). Details in the [build notes](docs/personal-build.md).
 
 ## Credit
 

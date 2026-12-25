@@ -576,6 +576,25 @@ The [benchmark guide](../script/benchmarks/README.md) covers two repeatable
 workflows on simulated displays and a separate read-only sample of CPU,
 memory and CLI response times on the installed build.
 
+## Releasing
+
+Alpha is tested and released on a local Mac. GitHub built the releases up to
+2.5, but in December 2026 it had no macOS runner for a whole night, and it
+needed the signing certificate as a repository secret.
+
+1. Write `docs/releases/<version>.md`, link it from the README, and push `main`.
+   Keep ` (unreleased)` in the title until it is ready.
+2. Rehearse with `script/release.sh <version>`. It takes the commit from GitHub
+   into a clean copy, runs the tests, builds, signs, notarizes and checks the
+   download, including that it contains no home folder, email or host name.
+3. Publish with `script/release.sh <version> --publish`. This repeats those steps, then
+   tags the commit, publishes the zip and updates the
+   [Homebrew tap](https://github.com/JasonBates/homebrew-tap).
+
+Published releases can't be changed, so a mistake needs a new version. The
+signing identity, notarization key ID and issuer ID come from
+`~/.config/aerospace/env` (`personal-build.env.example`).
+
 ## After merging upstream
 
 Alpha takes upstream `main` by merging it in, in ordered chunks when upstream
@@ -596,21 +615,17 @@ workflow that closes and locks issues from anyone but its maintainers, one that
 labels every outside pull request `not-actionable`, issue and discussion
 templates that point at upstream, and a `FUNDING.yml` for upstream's sponsors.
 Alpha accepts discussions, issues and pull requests, so if a merge brings those
-back, delete them again and keep Alpha's own `pull_request_template.md`. The
-`build.yml` and `release.yml` workflows stay. Alpha's `build.yml` differs from upstream's on purpose and
-should keep these after a merge: it skips commits that only touch Markdown or
-`docs/assets`, cancels a build that a newer push supersedes, runs on a
-schedule weekly instead of nightly, and builds on `macos-26` and `xcode-27`
-only. Keep `release.yml` on `xcode-27`, the runner that built 2.3 after
-`macos-26` jobs repeatedly expired in the queue. Alpha’s `rerun-unstarted.yml`
-retries jobs at most twice when GitHub cancels them because no macOS
-runner picked them up.
+back, delete them again and keep Alpha's own `pull_request_template.md`. Alpha's
+`build.yml` differs from upstream's on purpose: it only runs for pull requests
+and on demand, skips changes that only touch Markdown or `docs/assets`, and
+builds on `macos-26` and `xcode-27`. `rerun-unstarted.yml` retries it at most
+twice when GitHub had no macOS runner.
 
 When a merge includes a new upstream release, update
 [`upstream-version.txt`](../upstream-version.txt) to the latest included
 release tag, for example `v0.22.2-Beta`. Verify its commit is an ancestor
 of the build with `git merge-base --is-ancestor <commit> HEAD`.
-The release workflow uses the full tag because the fork can lack upstream
+The release script uses the full tag because the fork can lack upstream
 tags. Personal builds use the numeric part, such as `0.22.2`, before the
 build label. Record any later upstream commits separately in the release
 notes and README.
