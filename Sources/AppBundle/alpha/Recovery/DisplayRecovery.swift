@@ -57,6 +57,34 @@ enum DisplayRecovery {
         }
     }
 
+    /// Using a workspace on the only screen says nothing about where it belongs once there are more.
+    static func recordChoice(of monitor: Monitor, for workspace: Workspace) {
+        if Monitor.all.count > 1 {
+            workspace.chosenMonitor = monitor
+        } else if workspace.chosenMonitor !== monitor {
+            workspace.chosenMonitor = nil
+        }
+    }
+
+    /// Workspaces live on the main monitor by default. When a laptop docks and the external display becomes the main
+    /// one, take along the workspaces that nobody pinned to the laptop or put there while it had company (Alpha #6).
+    static func followMain(from oldMain: Monitor, to newMain: Monitor) {
+        if oldMain === newMain { return }
+        let source = oldMain.getWorkspacesContainerOrCreate()
+        let target = newMain.getWorkspacesContainerOrCreate()
+        let targetShowsWorkspace = target.children.contains { ($0 as? Workspace)?.isVisible == true }
+        for workspace in source.children.filterIsInstance(of: Workspace.self)
+            where workspace.chosenMonitor !== oldMain && workspace.forceAssignedMonitorInfo == nil
+        {
+            let wasVisible = workspace.isVisible
+            // Keep a saved home: its own display can still come back
+            workspace.bind(to: target, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+            if wasVisible && (!targetShowsWorkspace || workspace.name == focusedWorkspaceNameIfInitialized) {
+                target.showBoundWorkspace(workspace)
+            }
+        }
+    }
+
     static func resume(_ homes: [String: DisplacedHome]) {
         displacedHomes.merge(homes) { current, _ in current }
     }

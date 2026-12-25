@@ -35,6 +35,7 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
     // screens again, instead of dropping them all and dying on the empty list below
     if newMonitorPoints.isEmpty { return }
 
+    let oldMain = pointToMonitor[Point(x: 0, y: 0)]
     var oldPointToMonitor = pointToMonitor
     pointToMonitor = [:]
 
@@ -114,6 +115,9 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
     }
 
     DisplayRecovery.restore(on: pointToMonitor, newMonitors: newMonitors)
+    if let oldMain, let newMain = pointToMonitor[Point(x: 0, y: 0)], pointToMonitor.values.contains(where: { $0 === oldMain }) {
+        DisplayRecovery.followMain(from: oldMain, to: newMain)
+    }
 }
 
 extension MonitorInfo {

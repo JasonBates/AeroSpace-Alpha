@@ -8,6 +8,8 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     nonisolated private let nameLogicalSegments: StringLogicalSegments
     // Width `resize --independent` added to or took from the adaptive layout. See AdaptiveWidthAdjustment
     var adaptiveWidthAdjustment: AdaptiveWidthAdjustment?
+    // The monitor this workspace was put on while there was a choice of monitors. See DisplayRecovery.followMain
+    weak var chosenMonitor: Monitor?
 
     @MainActor private init(_ name: String) {
         self.name = name

@@ -37,6 +37,7 @@ extension WorkspacesContainer {
         if !isValidAssignment(workspace: workspace, point: parent.info.rect.topLeftCorner) { return false }
         workspace.bind(to: self, adaptiveWeight: 1, index: INDEX_BIND_LAST)
         forgetDisplacedWorkspace(named: workspace.name) // Placed explicitly: don't return it to an old monitor
+        DisplayRecovery.recordChoice(of: parent, for: workspace)
         return true
     }
 }
