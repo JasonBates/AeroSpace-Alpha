@@ -197,6 +197,8 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
+[AeroSpace Alpha 2.5.2](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.2) restores the focused-window border if it disappears when you leave a full-screen app. [Read the 2.5.2 release notes](docs/releases/2.5.2.md).
+
 [AeroSpace Alpha 2.5.1](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.1) fixes a crash when a display is unplugged while workspaces are pinned to monitors. [Read the 2.5.1 release notes](docs/releases/2.5.1.md).
 
 [AeroSpace Alpha 2.5](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5) keeps native macOS tab groups on their own monitor when you click, tear off or join tabs, and adds a Homebrew install. [Read the 2.5 release notes](docs/releases/2.5.md).
