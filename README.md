@@ -197,7 +197,7 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
-[AeroSpace Alpha 2.5.4](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.4) stops Alpha switching back and forth between two workspaces after you move a browser window. [Read the 2.5.4 release notes](docs/releases/2.5.4.md).
+[AeroSpace Alpha 2.5.4](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.4) stops Alpha cycling between two workspaces after you pull a browser tab out into its own window and move it to another workspace. [Read the 2.5.4 release notes](docs/releases/2.5.4.md).
 
 [AeroSpace Alpha 2.5.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.3) moves unpinned workspaces to the main display when you dock a laptop. [Read the 2.5.3 release notes](docs/releases/2.5.3.md).
 
