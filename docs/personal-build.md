@@ -296,6 +296,8 @@ upstream window identity work, described under
   sibling from its Window menu, can reveal a hidden workspace when the last
   accepted macOS reading and Alpha agree on the visible source window.
   Activation and window-close events retain their safeguards.
+  A window reported as focused within a second of being parked is ignored, since
+  Comet does this in response to the move and the two workspaces would alternate.
 - [#2316](https://github.com/nikitabobko/AeroSpace/pull/2316): apps that
   macOS 27 reports with process id -1 (Xcode 27 Device Hub, Java apps started
   through a launcher script) are detected and managed. Resolved by hand

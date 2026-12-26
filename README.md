@@ -197,6 +197,8 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
+[AeroSpace Alpha 2.5.4](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.4) stops Alpha switching back and forth between two workspaces after you move a browser window. [Read the 2.5.4 release notes](docs/releases/2.5.4.md).
+
 [AeroSpace Alpha 2.5.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.3) moves unpinned workspaces to the main display when you dock a laptop. [Read the 2.5.3 release notes](docs/releases/2.5.3.md).
 
 [AeroSpace Alpha 2.5.2](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.2) restores the focused-window border if it disappears when you leave a full-screen app. [Read the 2.5.2 release notes](docs/releases/2.5.2.md).
