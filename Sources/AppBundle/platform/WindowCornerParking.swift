@@ -37,6 +37,7 @@ final class WindowCornerParking {
         let point = Self.parkingPoint(in: destination.visibleRect, corner: corner, size: size, appId: appId)
         // The next tiled layout must write even when its target has not changed.
         window.lastAppliedLayoutPhysicalRect = nil
+        if !alreadyParked { window.parkedAt = .now }
         window.setAxFrame(point, nil, reason: alreadyParked ? .repark : .hide)
     }
 

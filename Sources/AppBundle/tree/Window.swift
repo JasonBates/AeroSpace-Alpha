@@ -98,6 +98,8 @@ open class Window: TreeNode, Hashable {
         return try await isMacosMinimizedOrTimeout(cm).map { $0 ? .nativeMinimized : .normal }
     }
 
+    /// When Alpha last moved the window off screen. Some apps key a window in response (see isParkingEcho)
+    var parkedAt: Date? = nil
     var isHiddenInCorner: Bool { die("Not implemented") }
     @MainActor func nativeFocus() { die("Not implemented") }
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }

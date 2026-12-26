@@ -42,6 +42,10 @@ import Common
             if let nativeFocused, isActivationArtifact(nativeFocused, switchingFrom: previous) {
                 _ = WindowTrace.begin(.ignoreParkedFocus, id, outcome: .skipped)
                 nativeFocus.acknowledge(id, adopted: false)
+                // The app moved the keyboard to a window nobody can see. Give it back.
+                if let source = switchSource(to: nativeFocused, from: previous), isParkingEcho(nativeFocused, now: now) {
+                    source.nativeFocus()
+                }
             } else if nativeFocused?.focusWindow() ?? true {
                 nativeFocus.acknowledge(id)
             }
@@ -89,16 +93,25 @@ import Common
 /// A command can change Alpha's focus before macOS has activated the requested app.
 @MainActor func isActivationArtifact(_ nativeFocused: Window, switchingFrom previous: OpaqueWindowId? = nil) -> Bool {
     if nativeFocused.visualWorkspace?.isVisible != false { return false }
-    if let previous, let source = globalFocus.windowOrNil,
-       source.windowId == previous, source.app === nativeFocused.app,
-       source.lifeStatus == .alive, source.layoutReason == .standard,
-       source.nodeWorkspace?.isVisible == true, !source.isHiddenInCorner
-    {
-        return false
-    }
+    if switchSource(to: nativeFocused, from: previous) != nil, !isParkingEcho(nativeFocused) { return false }
     // Cmd-Tab, Dock and notification clicks must still reveal an entirely hidden app.
     let pid = nativeFocused.app.pid
     return Workspace.all.contains { workspace in
         workspace.isVisible && workspace.allInhabitedLeafWindowsRecursive.contains { $0.app.pid == pid }
     }
+}
+
+/// The visible window the user could have switched from within the same app, if macOS and Alpha agreed on it.
+@MainActor private func switchSource(to nativeFocused: Window, from previous: OpaqueWindowId?) -> Window? {
+    guard let previous, let source = globalFocus.windowOrNil,
+          source.windowId == previous, source.app === nativeFocused.app,
+          source.lifeStatus == .alive, source.layoutReason == .standard,
+          source.nodeWorkspace?.isVisible == true, !source.isHiddenInCorner else { return nil }
+    return source
+}
+
+/// Comet keys a window about 0.13 s after Alpha parks it. That is a response to the move, not a choice. Following
+/// it would park the other window, which then does the same, and the two workspaces would alternate forever.
+@MainActor func isParkingEcho(_ window: Window, now: Date = .now) -> Bool {
+    window.parkedAt.map { $0.distance(to: now) < 1 } == true
 }

@@ -42,6 +42,50 @@ final class WorkspaceFocusRecoveryTest: XCTestCase {
         XCTAssertTrue(displays[2].visibleWorkspace === right)
     }
 
+    /// Comet reports a window as focused about 0.13 s after Alpha parks it. Following that report parks the
+    /// other window, which then reports itself too, and the two workspaces alternate forever.
+    func testParkingAWindowDoesNotMakeItsWorkspacesAlternate() async throws {
+        let source = globalFocus.workspace
+        let target = Workspace.get(byName: "other")
+        let left = TestWindow.new(id: 1, parent: source.rootTilingContainer, rect: parkingFrame)
+        let moved = TestWindow.new(id: 2, parent: source.rootTilingContainer, rect: parkingFrame)
+        let previous = appForTests
+        defer { appForTests = previous }
+        moved.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable)
+        _ = await parseCommand("move-node-to-workspace --focus-follows-window other").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        XCTAssertTrue(target.isVisible)
+
+        try await WindowCornerParking().hide(left, in: .bottomRightCorner, on: nil, appId: nil)
+        left.nativeFocus() // The app keys the window that was just parked
+        _ = try await syncFocusFromMacOs(.cancellable)
+        XCTAssertTrue(globalFocus.windowOrNil === moved)
+        XCTAssertTrue(target.isVisible)
+        // Keystrokes must not go to the parked window
+        guard case .res(let focused) = try await getNativeFocusedWindow(.cancellable) else { return XCTFail("Timed out") }
+        XCTAssertTrue(focused === moved)
+        _ = try await syncFocusFromMacOs(.cancellable)
+        XCTAssertTrue(globalFocus.windowOrNil === moved)
+    }
+
+    func testWindowMenuStillRevealsAWindowParkedEarlier() async throws {
+        let hidden = Workspace.get(byName: "other")
+        let visible = TestWindow.new(id: 1, parent: globalFocus.workspace.rootTilingContainer)
+        let selected = TestWindow.new(id: 2, parent: hidden.rootTilingContainer, rect: parkingFrame)
+        let previous = appForTests
+        defer { appForTests = previous }
+        try await WindowCornerParking().hide(selected, in: .bottomRightCorner, on: nil, appId: nil)
+        selected.parkedAt = .now.addingTimeInterval(-1)
+        visible.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable)
+        selected.nativeFocus()
+        _ = try await syncFocusFromMacOs(.cancellable)
+        XCTAssertTrue(globalFocus.windowOrNil === selected)
+        XCTAssertTrue(hidden.isVisible)
+    }
+
+    private let parkingFrame = Rect(topLeftX: 100, topLeftY: 100, width: 400, height: 300)
+
     func testReactivationCannotRevealAParkedSiblingEvenAfterAnotherRead() async throws {
         let home = globalFocus.workspace
         let hidden = Workspace.get(byName: "other")
