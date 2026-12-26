@@ -197,6 +197,8 @@ The [upstream fixes](docs/upstream-fixes.md) page links the original work and de
 
 ## Releases
 
+[AeroSpace Alpha 2.5.3](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.3) moves unpinned workspaces to the main display when you dock a laptop. [Read the 2.5.3 release notes](docs/releases/2.5.3.md).
+
 [AeroSpace Alpha 2.5.2](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.2) restores the focused-window border if it disappears when you leave a full-screen app. [Read the 2.5.2 release notes](docs/releases/2.5.2.md).
 
 [AeroSpace Alpha 2.5.1](https://github.com/JasonBates/AeroSpace-Alpha/releases/tag/v2.5.1) fixes a crash when a display is unplugged while workspaces are pinned to monitors. [Read the 2.5.1 release notes](docs/releases/2.5.1.md).
